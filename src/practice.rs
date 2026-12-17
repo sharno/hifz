@@ -1,4 +1,4 @@
-use book::{Location, Surah, Verse};
+use book::{Location, Page, Surah, Verse};
 use rune_time::{Duration, Instant};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,10 +9,17 @@ pub enum Take {
     Preparing,
     Loading,
     Listening(Instant, Tracking),
-    Finishing,
+    Finishing(AfterStop),
     Review,
     Denied,
     Failed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AfterStop {
+    Review,
+    Turn(Page),
+    Restart(Location),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,7 +33,7 @@ impl Take {
     pub fn active(self) -> bool {
         matches!(
             self,
-            Self::Preparing | Self::Loading | Self::Listening(..) | Self::Finishing
+            Self::Preparing | Self::Loading | Self::Listening(..) | Self::Finishing(_)
         )
     }
 }
@@ -40,6 +47,7 @@ pub enum Display {
 pub enum Hint {
     Word,
     Line,
+    Ayah,
 }
 
 #[derive(Deserialize)]
@@ -175,10 +183,21 @@ impl Selection {
                     .any(|(_, at)| at.surah == v.surah && at.ayah >= v.ayah)
             })
             .unwrap_or(Verse::first(words.first()?.1.surah));
+        Self::from_word(
+            words.iter().copied(),
+            Location {
+                surah: start.surah,
+                ayah: start.ayah,
+                word: 1,
+            },
+        )
+    }
+    pub fn from_word(
+        words: impl Iterator<Item = (usize, Location)>,
+        start: Location,
+    ) -> Option<Self> {
         let words: Vec<_> = words
-            .iter()
-            .copied()
-            .filter(|(_, at)| at.surah == start.surah && at.ayah >= start.ayah)
+            .filter(|(_, at)| at.surah == start.surah && *at >= start)
             .collect();
         Some(Self {
             surah: start.surah,
@@ -187,7 +206,7 @@ impl Selection {
             words,
         })
     }
-    fn index(&self, at: Location) -> Option<usize> {
+    pub fn index(&self, at: Location) -> Option<usize> {
         self.words.binary_search_by_key(&at, |(_, loc)| *loc).ok()
     }
 }
@@ -203,45 +222,44 @@ impl Progress {
     pub fn mistaken(&self, at: Location) -> bool {
         self.marks.values().any(|(loc, _)| *loc == at)
     }
-    pub fn visible(&self, at: Location) -> bool {
-        self.heard.contains(&at) || self.hints.contains(&at) || self.mistaken(at)
+    // A skip can be reported after a provisional lock on its first word.
+    // Keep that word eligible even when it is already painted red.
+    pub fn remaining(&self, sel: &Selection) -> impl Iterator<Item = (usize, Location)> {
+        sel.words.iter().copied().filter(|(_, at)| {
+            !self.hints.contains(at)
+                && ((!self.heard.contains(at) && !self.mistaken(*at))
+                    || self.marks.values().any(|(loc, reason)| {
+                        loc == at
+                            && matches!(reason, Mistake::OmittedWord | Mistake::SkippedPassage)
+                    }))
+        })
     }
-    pub fn remaining<'a>(&self, sel: &'a Selection) -> &'a [(usize, Location)] {
-        let start = sel
-            .words
-            .iter()
-            .rposition(|(_, at)| self.visible(*at))
-            .map_or(0, |i| i + 1);
-        sel.words.split_at(start).1
-    }
-    pub fn reveal(&mut self, sel: &Selection, hint: Hint) {
-        let rest = self.remaining(sel);
-        let Some(&(line, first)) = rest.first() else {
-            return;
+    pub fn reveal(&mut self, sel: &Selection, hint: Hint) -> bool {
+        let mut rest = self.remaining(sel).peekable();
+        let Some(&(line, first)) = rest.peek() else {
+            return false;
         };
-        match hint {
-            Hint::Word => {
-                self.hints.insert(first);
-            }
-            Hint::Line => self.hints.extend(
-                rest.iter()
-                    .take_while(|(l, _)| *l == line)
-                    .map(|(_, at)| *at),
-            ),
-        }
+        let revealed = rest
+            .take_while(|(l, at)| match hint {
+                Hint::Word => *at == first,
+                Hint::Line => *l == line,
+                Hint::Ayah => at.ayah == first.ayah,
+            })
+            .map(|(_, at)| at)
+            .collect::<Vec<_>>();
+        self.hints.extend(revealed);
+        true
     }
     // A relocation skips words. Only the locked span itself counts as recited.
     fn hear(&mut self, sel: &Selection, candidate: &Candidate) {
         let Span { start, end } = candidate.span;
-        match (sel.index(start), sel.index(end)) {
-            (Some(a), Some(b)) if a <= b => self
-                .heard
-                .extend(sel.words[a..=b].iter().map(|(_, loc)| *loc)),
-            _ if sel.index(candidate.word).is_some() => {
-                self.heard.insert(candidate.word);
-            }
-            _ => {}
-        }
+        // Tilawa accepts ayah boundaries. A word-level restart can fall inside its span.
+        self.heard.extend(
+            sel.words
+                .iter()
+                .map(|(_, loc)| *loc)
+                .filter(|loc| (start..=end).contains(loc)),
+        );
     }
     pub fn receive(&mut self, take: Take, sel: &Selection, event: Event, now: Instant) -> Take {
         use Event::*;
@@ -249,12 +267,12 @@ impl Progress {
             (Take::Preparing, Loading) => Take::Loading,
             (Take::Loading, Starting) => Take::Preparing,
             (Take::Preparing, Listening) => Take::Listening(now, Tracking::Waiting),
-            (Take::Finishing, Loading | Starting | Listening) => Take::Finishing,
+            (Take::Finishing(_), Loading | Starting | Listening) => take,
             (_, Finished) => Take::Review,
             (_, Denied) => Take::Denied,
             (_, Failed) => Take::Failed,
             (
-                _,
+                Take::Listening(..) | Take::Finishing(_),
                 Position {
                     audio_ms,
                     state,
@@ -284,7 +302,7 @@ impl Progress {
                 Take::Listening(started, tracking)
             }
             (
-                _,
+                Take::Listening(..) | Take::Finishing(_),
                 Checker {
                     id,
                     state,
@@ -302,7 +320,16 @@ impl Progress {
                 }
                 take
             }
-            (_, Other) => take,
+            (
+                Take::Ready
+                | Take::Preparing
+                | Take::Loading
+                | Take::Review
+                | Take::Denied
+                | Take::Failed,
+                Position { .. } | Checker { .. },
+            )
+            | (_, Other) => take,
             (
                 Take::Ready | Take::Listening(..) | Take::Review | Take::Denied | Take::Failed,
                 Loading | Starting | Listening,
@@ -371,9 +398,106 @@ mod tests {
         p.receive(listening, &sel, position("locked", &[]), now);
         assert_eq!(p.heard, BTreeSet::from([at(2), at(3)]));
         p.reveal(&sel, Hint::Word);
-        assert_eq!(p.hints, BTreeSet::from([at(4)]));
+        assert_eq!(p.hints, BTreeSet::from([at(1)]));
         p.receive(listening, &sel, position("lost", &[at(3)]), now);
         assert_eq!(p.heard, BTreeSet::from([at(2)]));
+        p.reveal(&sel, Hint::Word);
+        assert_eq!(p.hints, BTreeSet::from([at(1), at(3)]));
+    }
+    #[test]
+    fn hints_return_to_skipped_passage_even_after_locking_on_the_last_word() {
+        // Yā-Sīn: Tilawa initially locks on 3:1 before reporting the skipped ayah.
+        let word = |ayah, word| Location {
+            surah: Surah(36),
+            ayah,
+            word,
+        };
+        let sel = Selection::new(
+            &[
+                (5, word(2, 2)),
+                (5, word(3, 1)),
+                (5, word(3, 2)),
+                (6, word(3, 3)),
+                (6, word(4, 1)),
+                (6, word(4, 2)),
+            ],
+            None,
+        )
+        .expect("selection");
+        let now = Instant::now();
+        let mut p = Progress::default();
+        for (start, end) in [(word(2, 2), word(3, 1)), (word(4, 1), word(4, 2))] {
+            p.hear(
+                &sel,
+                &Candidate {
+                    word: end,
+                    span: Span { start, end },
+                },
+            );
+        }
+        let skipped = |state, due| Event::Checker {
+            id: "36:3:1#1".into(),
+            state,
+            location: word(3, 1),
+            reason: Mistake::SkippedPassage,
+            due,
+        };
+        let listening = Take::Listening(now, Tracking::Waiting);
+        p.receive(listening, &sel, skipped(Check::Suspected, true), now);
+        let mut single = p.clone();
+        single.reveal(&sel, Hint::Word);
+        assert_eq!(single.hints, BTreeSet::from([word(3, 1)]));
+        single.receive(listening, &sel, skipped(Check::Confirmed, false), now);
+        single.reveal(&sel, Hint::Word);
+        assert_eq!(single.hints, BTreeSet::from([word(3, 1), word(3, 2)]));
+        let mut ayah = p.clone();
+        ayah.reveal(&sel, Hint::Ayah);
+        p.reveal(&sel, Hint::Line);
+        assert_eq!(p.hints, single.hints);
+        p.reveal(&sel, Hint::Line);
+        assert_eq!(
+            p.hints,
+            BTreeSet::from([word(3, 1), word(3, 2), word(3, 3)])
+        );
+        assert_eq!(p.hints, ayah.hints);
+        assert_eq!(p.remaining(&sel).next(), None);
+    }
+    #[test]
+    fn restart_clips_ayah_spans_and_ignores_earlier_marks() {
+        let sel = Selection::from_word(selection().words.into_iter(), at(3)).expect("restart");
+        let now = Instant::now();
+        let listening = Take::Listening(now, Tracking::Waiting);
+        let mut p = Progress::default();
+        p.receive(listening, &sel, position("locked", &[]), now);
+        p.receive(
+            listening,
+            &sel,
+            checker("before", "confirmed", false, at(1)),
+            now,
+        );
+        assert_eq!(p.heard, BTreeSet::from([at(3)]));
+        assert!(p.marks.is_empty());
+        assert_eq!(p.remaining(&sel).next(), Some((1, at(4))));
+    }
+    #[test]
+    fn resolving_an_omission_restores_the_next_hint() {
+        let sel = selection();
+        let now = Instant::now();
+        let listening = Take::Listening(now, Tracking::Waiting);
+        let mut p = Progress::default();
+        p.reveal(&sel, Hint::Word);
+        p.receive(listening, &sel, position("locked", &[]), now);
+        let omission = |state| Event::Checker {
+            id: "missed".into(),
+            state,
+            location: at(2),
+            reason: Mistake::OmittedWord,
+            due: true,
+        };
+        p.receive(listening, &sel, omission(Check::Suspected), now);
+        assert_eq!(p.remaining(&sel).next(), Some((0, at(2))));
+        p.receive(listening, &sel, omission(Check::Clear), now);
+        assert_eq!(p.remaining(&sel).next(), Some((1, at(4))));
     }
     #[test]
     fn checker_updates_only_its_own_mark() {
@@ -392,7 +516,7 @@ mod tests {
         ] {
             p.receive(listening, &sel, checker(id, state, due, loc), now);
             assert_eq!(p.marks.len(), expected);
-            assert_eq!(p.visible(at(2)), expected > 0);
+            assert_eq!(p.mistaken(at(2)), expected > 0);
         }
     }
     #[test]
@@ -401,17 +525,18 @@ mod tests {
         let now = Instant::now();
         let listening = Take::Listening(now, Tracking::Waiting);
         let sel = selection();
+        let finishing = Take::Finishing(AfterStop::Review);
         for (take, event, expected) in [
             (Take::Preparing, Event::Loading, Take::Loading),
             (Take::Loading, Event::Starting, Take::Preparing),
             (Take::Preparing, Event::Listening, listening),
-            (Take::Finishing, Event::Loading, Take::Finishing),
-            (Take::Finishing, Event::Starting, Take::Finishing),
+            (finishing, Event::Loading, finishing),
+            (finishing, Event::Starting, finishing),
             (Take::Preparing, Event::Denied, Take::Denied),
             (Take::Preparing, Event::Failed, Take::Failed),
             (listening, Event::Finished, Take::Review),
-            (Take::Finishing, Event::Listening, Take::Finishing),
-            (Take::Finishing, Event::Finished, Take::Review),
+            (finishing, Event::Listening, finishing),
+            (finishing, Event::Finished, Take::Review),
         ] {
             assert_eq!(p.receive(take, &sel, event, now), expected);
         }
@@ -422,6 +547,7 @@ mod tests {
         let sel = selection();
         let start = Instant::now();
         let listening = Take::Listening(start, Tracking::Waiting);
+        let finishing = Take::Finishing(AfterStop::Review);
         let locked = p.receive(
             listening,
             &sel,
@@ -447,8 +573,8 @@ mod tests {
             Take::Listening(start, Tracking::Following(Duration::ZERO))
         );
         assert_eq!(
-            p.receive(Take::Finishing, &sel, position("locked", &[]), start),
-            Take::Finishing
+            p.receive(finishing, &sel, position("locked", &[]), start),
+            finishing
         );
     }
 }

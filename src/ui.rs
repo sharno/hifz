@@ -66,21 +66,19 @@ impl Reader {
                 self.progress = Progress::default();
                 self.take = Take::Ready;
                 self.page = sheet;
-                if self
-                    .host
-                    .save(
-                        page,
-                        Verse {
-                            surah: self.page.selection.surah,
-                            ayah: self.page.selection.first,
-                        },
-                    )
-                    .is_err()
-                {
-                    self.take = Take::Failed;
-                }
+                self.save();
             }
             Err(_) => self.take = Take::Failed,
+        }
+    }
+    fn save(&mut self) {
+        let selection = &self.page.selection;
+        let verse = Verse {
+            surah: selection.surah,
+            ayah: selection.first,
+        };
+        if self.host.save(self.page.number, verse).is_err() {
+            self.take = Take::Failed;
         }
     }
     fn redraw(&mut self) {
@@ -106,9 +104,42 @@ impl Reader {
         self.redraw();
     }
     fn reveal(&mut self, hint: Hint) {
-        self.progress.reveal(&self.page.selection, hint);
-        self.display = Display::Recall;
-        self.redraw();
+        if self.progress.reveal(&self.page.selection, hint) {
+            self.display = Display::Recall;
+            self.redraw();
+        }
+    }
+    fn turn(&mut self, page: Page) {
+        if (1..=604).contains(&page.0) {
+            self.finish(AfterStop::Turn(page));
+        }
+    }
+    fn finish(&mut self, action: AfterStop) {
+        match self.take {
+            Take::Preparing | Take::Loading | Take::Listening(..) => {
+                // The old session can still report buffered words until it finishes.
+                self.take = match self.host.microphone().map(|mic| mic.stop()) {
+                    Some(Ok(())) => Take::Finishing(action),
+                    Some(Err(_)) | None => Take::Failed,
+                };
+            }
+            Take::Finishing(_) => {}
+            Take::Ready | Take::Denied | Take::Failed | Take::Review => self.after_stop(action),
+        }
+    }
+    fn after_stop(&mut self, action: AfterStop) {
+        match action {
+            AfterStop::Review => {}
+            AfterStop::Turn(page) => self.open(page, None),
+            AfterStop::Restart(at) => {
+                self.page.select(at);
+                self.take = Take::Ready;
+                self.display = Display::Recall;
+                self.progress = Progress::default();
+                self.redraw();
+                self.save();
+            }
+        }
     }
     fn recite(&mut self) {
         let Some(mic) = self.host.microphone() else {
@@ -118,14 +149,8 @@ impl Reader {
             return;
         };
         match self.take {
-            Take::Preparing | Take::Loading | Take::Listening(..) => {
-                self.take = if mic.stop().is_ok() {
-                    Take::Finishing
-                } else {
-                    Take::Failed
-                };
-            }
-            Take::Finishing => {}
+            Take::Preparing | Take::Loading | Take::Listening(..) => self.finish(AfterStop::Review),
+            Take::Finishing(_) => {}
             Take::Ready | Take::Denied | Take::Failed | Take::Review => {
                 self.display = Display::Recall;
                 self.progress = Progress::default();
@@ -140,13 +165,18 @@ impl Reader {
     }
     pub fn deliver(&mut self, event: Event) {
         let previous = self.progress.clone();
+        let take = self.take;
         self.take = self.progress.receive(
             self.take,
             &self.page.selection,
             event,
             rune_time::Instant::now(),
         );
-        if self.progress != previous {
+        if let Take::Finishing(action) = take
+            && !self.take.active()
+        {
+            self.after_stop(action);
+        } else if self.progress != previous {
             self.redraw();
         }
     }
@@ -163,7 +193,7 @@ impl Reader {
             Take::Listening(_, Tracking::Finding(_)) => {
                 ("Finding your place…", "جارٍ تحديد موضعك…", MUTED)
             }
-            Take::Finishing => ("Checking recitation…", "جارٍ مراجعة التلاوة…", MUTED),
+            Take::Finishing(_) => ("Checking recitation…", "جارٍ مراجعة التلاوة…", MUTED),
             Take::Failed => ("Please try again", "تعذّر الإكمال، حاول مجددًا", RED),
             Take::Denied => ("Allow microphone access", "اسمح باستخدام الميكروفون", RED),
             Take::Ready if self.host.microphone().is_none() => {
@@ -171,18 +201,23 @@ impl Reader {
             }
             Take::Ready => match self.display {
                 Display::Read => (
-                    "Tap Recite to hide the words",
-                    "اضغط «تسميع» لإخفاء الكلمات",
+                    "Hold a word to start there",
+                    "اضغط مطوّلًا على كلمة للبدء منها",
                     MUTED,
                 ),
-                Display::Recall => (
-                    "Recite or use a hint",
-                    "سمّع من حفظك أو استخدم تلميحًا",
-                    MUTED,
-                ),
+                Display::Recall => {
+                    if let Some((_, at)) = self.progress.remaining(&self.page.selection).next() {
+                        return (
+                            format!("Next · Ayah {}, word {}", at.ayah, at.word),
+                            format!("التالي · آية {}، كلمة {}", at.ayah, at.word),
+                            PINE,
+                        );
+                    }
+                    ("All words revealed", "ظهرت كل الكلمات", MUTED)
+                }
             },
             Take::Listening(_, Tracking::Following(_)) | Take::Review => {
-                if let Some((at, reason)) = self.progress.marks.values().max_by_key(|(at, _)| *at) {
+                if let Some((at, reason)) = self.progress.marks.values().min_by_key(|(at, _)| *at) {
                     let (en, ar) = reason.names();
                     return (
                         format!("{en} · Ayah {}, word {}", at.ayah, at.word),
@@ -250,6 +285,13 @@ fn paper(s: &Reader, width: f32, height: f32) -> El {
         .max(1.);
     let h = w * s.page.step() / WIDTH as f32;
     let bleed = w * BLEED as f32 / WIDTH as f32;
+    let body_height = h * s.page.rows.len() as f32;
+    let line_at = move |y: f32, height: f32| {
+        let offset = y - (height - body_height) * 0.5;
+        (0.0..body_height)
+            .contains(&offset)
+            .then(|| (offset / h) as usize)
+    };
     let body = s
         .page
         .rows
@@ -275,27 +317,36 @@ fn paper(s: &Reader, width: f32, height: f32) -> El {
             .child(body),
     );
     el().w_full()
+        .key("paper")
         .h(height)
         .center()
         .child(frame)
+        .long_press_delay(std::time::Duration::from_millis(500))
+        .on_long_press(move |s: &mut Reader, point, _| {
+            let x = point.x - (point.w - w) * 0.5;
+            if let Some(line) = line_at(point.y, point.h)
+                && let Some(at) = s.page.word_at(line, x * WIDTH as f32 / w)
+            {
+                s.finish(AfterStop::Restart(at));
+            }
+        })
         .on_drag(move |s: &mut Reader, drag, _| {
-            if !matches!(drag.phase, Phase::Up) || drag.cancelled || s.take.active() {
+            if !matches!(drag.phase, Phase::Up) || drag.cancelled {
                 return;
             }
-            if drag.dx.abs() > 48. && drag.dx.abs() > drag.dy.abs() {
+            if drag.dx.abs() >= 32. && drag.dx.abs() > drag.dy.abs() {
                 let n = s.page.number.0;
-                s.open(Page(if drag.dx > 0. { n + 1 } else { n - 1 }), None);
-            } else if drag.dx.abs() < 10. && drag.dy.abs() < 10. {
-                let y = drag.y - (drag.h - h * s.page.rows.len() as f32) * 0.5;
-                if y >= 0.
-                    && let Some((id, heading)) =
-                        s.page.rows.get((y / h) as usize).and_then(Row::target)
-                {
-                    if heading && let Some(chapter) = s.chapter(id) {
-                        s.open(chapter.page, Some(Verse::first(id)));
-                    } else if id != s.page.selection.surah {
-                        s.open(s.page.number, Some(Verse::first(id)));
-                    }
+                s.turn(Page(if drag.dx > 0. { n + 1 } else { n - 1 }));
+            } else if !s.take.active()
+                && drag.dx.abs() < 10.
+                && drag.dy.abs() < 10.
+                && let Some(line) = line_at(drag.y, drag.h)
+                && let Some((id, heading)) = s.page.rows.get(line).and_then(Row::target)
+            {
+                if heading && let Some(chapter) = s.chapter(id) {
+                    s.open(chapter.page, Some(Verse::first(id)));
+                } else if id != s.page.selection.surah {
+                    s.open(s.page.number, Some(Verse::first(id)));
                 }
             }
         })
@@ -308,6 +359,7 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
     );
     let n = s.page.number.0;
     let busy = s.take.active();
+    let finishing = matches!(s.take, Take::Finishing(_));
     let title = col()
         .key("picker")
         .role("button")
@@ -337,17 +389,17 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         .w_full()
         .center_y()
         .child(
-            button("next", "‹", move |s| s.open(Page(n + 1), None))
+            button("next", "‹", move |s| s.turn(Page(n + 1)))
                 .label("Next page · الصفحة التالية")
                 .w(48.)
-                .disabled(busy || n == 604),
+                .disabled(finishing || n == 604),
         )
         .child(title)
         .child(
-            button("previous", "›", move |s| s.open(Page(n - 1), None))
+            button("previous", "›", move |s| s.turn(Page(n - 1)))
                 .label("Previous page · الصفحة السابقة")
                 .w(48.)
-                .disabled(busy || n == 1),
+                .disabled(finishing || n == 1),
         );
     let (en, ar, ink) = s.status();
     let (toggle, toggle_ar) = if s.display == Display::Read {
@@ -384,15 +436,16 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         | Take::Preparing
         | Take::Loading
         | Take::Listening(_, Tracking::Waiting)
-        | Take::Finishing
+        | Take::Finishing(_)
         | Take::Review
         | Take::Denied
         | Take::Failed => controls,
     };
     let controls = controls.child(bilingual("toggle", toggle, toggle_ar, Reader::toggle).w(62.));
-    let done = s.progress.remaining(selection).is_empty();
+    let done = s.progress.remaining(selection).next().is_none();
     let hint = |key: &str, title: &str, arabic: &str, h| {
         bilingual(key, title, arabic, move |s| s.reveal(h))
+            .label(format!("Reveal {key} · كشف {arabic}"))
             .grow(1.)
             .fill(Color::srgb(0xe5ede6))
             .disabled(done)
@@ -406,7 +459,9 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         .w_full()
         .center_y()
         .gap(8.)
-        .child(hint("word", "Reveal word", "كشف كلمة", Hint::Word))
+        .child(hint("word", "Word", "كلمة", Hint::Word))
+        .child(hint("line", "Line", "سطر", Hint::Line))
+        .child(hint("ayah", "Ayah", "آية", Hint::Ayah))
         .child(
             el().key("recite")
                 .role("button")
@@ -416,11 +471,10 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
                 .radius(24.)
                 .center()
                 .fill(Color::srgb(if busy { RED } else { PINE }))
-                .disabled(s.take == Take::Finishing)
+                .disabled(finishing)
                 .child(stacked(mic, mic_ar, 14., 0xffffff))
                 .on_press(Reader::recite),
-        )
-        .child(hint("line", "Reveal line", "كشف سطر", Hint::Line));
+        );
     col()
         .w_full()
         .h_full()
@@ -471,11 +525,12 @@ fn shortcut(s: &mut Reader, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.screen = Screen::Picker;
             tx.focus("query", true);
         }
-        (Screen::Reader, Key::Left | Key::PageDown) => s.open(Page(s.page.number.0 + 1), None),
-        (Screen::Reader, Key::Right | Key::PageUp) => s.open(Page(s.page.number.0 - 1), None),
+        (Screen::Reader, Key::Left | Key::PageDown) => s.turn(Page(s.page.number.0 + 1)),
+        (Screen::Reader, Key::Right | Key::PageUp) => s.turn(Page(s.page.number.0 - 1)),
         (Screen::Reader, Key::Text(key)) if !tx.key_repeat() => match key.as_str() {
             "w" => s.reveal(Hint::Word),
             "l" => s.reveal(Hint::Line),
+            "a" => s.reveal(Hint::Ayah),
             "h" => s.toggle(),
             " " => s.recite(),
             _ => return false,
@@ -510,7 +565,129 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{Env, Runtime, TouchPhase};
+
+    struct TestHost;
+
+    impl Host for TestHost {
+        fn read(&self, path: &str) -> Result<Vec<u8>> {
+            crate::Local.read(path)
+        }
+        fn save(&self, _: Page, _: Verse) -> Result<()> {
+            Ok(())
+        }
+        fn microphone(&self) -> Option<&dyn crate::Microphone> {
+            Some(self)
+        }
+    }
+    impl crate::Microphone for TestHost {
+        fn begin(&self, _: &Selection) -> Result<()> {
+            Ok(())
+        }
+        fn stop(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn page_turn_waits_for_recording_and_discards_its_tail() -> Result<()> {
+        let state = Reader::new(Box::new(TestHost), Page(1), Verse::first(Surah(1)))?;
+        let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
+        rt.frame(0.);
+        tap(&mut rt, "resume", 0.05)?;
+        tap(&mut rt, "recite", 0.05)?;
+        rt.state.deliver(Event::Listening);
+        swipe(&mut rt, -90., 1., TouchPhase::Ended)?;
+        assert!(matches!(rt.state.take, Take::Listening(..)));
+        swipe(&mut rt, 90., 1., TouchPhase::Ended)?;
+        assert_eq!(rt.state.take, Take::Finishing(AfterStop::Turn(Page(2))));
+        assert_eq!(rt.state.page.number, Page(1));
+        rt.state.deliver(Event::Checker {
+            id: "tail".into(),
+            state: Check::Confirmed,
+            reason: Mistake::OmittedWord,
+            location: book::Location {
+                surah: Surah(1),
+                ayah: 1,
+                word: 3,
+            },
+            due: false,
+        });
+        assert_eq!(rt.state.progress.marks.len(), 1);
+        rt.state.deliver(Event::Finished);
+        assert_eq!(rt.state.page.number, Page(2));
+        assert_eq!(rt.state.take, Take::Ready);
+        assert_eq!(rt.state.progress, Progress::default());
+        Ok(())
+    }
+
+    fn swipe(rt: &mut Runtime<Reader>, dx: f32, dy: f32, end: TouchPhase) -> Result<()> {
+        let (x, y) = rt.find("line-3").context("text row")?;
+        rt.touch(1, TouchPhase::Started, x, y, 0.);
+        rt.frame(0.);
+        rt.touch(1, TouchPhase::Moved, x + dx, y + dy, 0.1);
+        rt.frame(0.1);
+        rt.touch(1, end, x + dx, y + dy, 0.2);
+        rt.frame(0.1);
+        Ok(())
+    }
+
+    #[test]
+    fn holding_a_hidden_word_selects_it_without_turning_the_page() -> Result<()> {
+        let state = Reader::new(Box::new(TestHost), Page(1), Verse::first(Surah(1)))?;
+        let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
+        rt.frame(0.);
+        tap(&mut rt, "resume", 0.05)?;
+        tap(&mut rt, "recite", 0.05)?;
+        rt.state.deliver(Event::Listening);
+        tap(&mut rt, "word", 0.05)?;
+        let (x, y) = rt.find("line-1").context("opening line")?;
+        rt.touch(1, TouchPhase::Started, x, y, 0.);
+        rt.frame(0.);
+        rt.frame(0.55);
+        rt.touch(1, TouchPhase::Ended, x, y, 0.6);
+        rt.frame(0.);
+        assert!(matches!(
+            rt.state.take,
+            Take::Finishing(AfterStop::Restart(_))
+        ));
+        rt.state.deliver(Event::Finished);
+        rt.frame(0.);
+        assert_eq!(rt.state.take, Take::Ready);
+        assert_eq!(rt.state.progress, Progress::default());
+        assert_eq!(rt.state.page.number, Page(1));
+        let (_, at) = *rt
+            .state
+            .page
+            .selection
+            .words
+            .first()
+            .context("starting word")?;
+        assert_eq!((at.ayah, at.word), (1, 3));
+        tap(&mut rt, "ayah", 0.05)?;
+        assert_eq!(rt.state.progress.hints.first(), Some(&at));
+        assert_eq!(rt.state.progress.hints.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn horizontal_swipes_turn_one_page_in_reading_order() -> Result<()> {
+        let state = Reader::new(Box::new(crate::Local), Page(1), Verse::first(Surah(1)))?;
+        let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
+        rt.frame(0.);
+        tap(&mut rt, "resume", 0.05)?;
+        for (dx, dy, end, page) in [
+            (-100., 0., TouchPhase::Ended, 1),
+            (100., 0., TouchPhase::Cancelled, 1),
+            (60., 100., TouchPhase::Ended, 1),
+            (40., 5., TouchPhase::Ended, 2),
+            (-110., 10., TouchPhase::Ended, 1),
+        ] {
+            swipe(&mut rt, dx, dy, end)?;
+            assert_eq!(rt.state.page.number, Page(page), "swipe {dx}, {dy}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn keyboard_navigation_and_hints_stay_out_of_search() -> Result<()> {

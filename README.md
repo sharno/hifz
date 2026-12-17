@@ -8,10 +8,12 @@ If you installed the original v0.1.0 Android debug build, uninstall it once befo
 
 ## Practice
 
-1. Choose **Surahs**, **Juz** or **Rubʿ**, or tap **Continue** to return to your saved ayah. Surahs spanning several juz appear at the start of each part. Use the bottom field to search names, Arabic opening words, section numbers or pages. Tap the reader title to return to the list. Swipe right to advance a page.
-2. Tap **Recite** to hide the text and start listening. Practice the displayed ayahs of the selected surah. On shared pages, tap another surah to switch before starting.
-3. Recognized words appear in green. Red marks show possible errors. Check the ayah and word number below the page. **Reveal word** and **Reveal line** show hints in gold. Use **Show** or **Hide** to toggle the full text.
-4. Tap **Stop** to finish checking. Tap **Recite** for a new attempt. To continue, move to the next page or select the next surah.
+1. Choose **Surahs**, **Juz** or **Rubʿ**, or tap **Continue** to return to your saved ayah. Surahs spanning several juz appear at the start of each part. Use the bottom field to search names, Arabic opening words, section numbers or pages. Tap the reader title to return to the list.
+2. Swipe right for the next page or left for the previous page. On shared pages, tap another surah to switch before starting.
+3. Tap **Recite** to hide the text and start listening. Recognized words appear in green. Red marks show possible errors. Check the ayah and word number below the page.
+4. Tap **Word**, **Line** or **Ayah** for a hint starting at the first gap, even if Hifz recognized later words. Hints appear in gold. A red word gets a gold underline when hinted. Use **Show** or **Hide** to toggle the full text.
+5. Hold a word or its hidden bar to reset practice from there. The dark green bar marks the starting word. Tap **Recite** to begin. The bookmark saves the ayah, so reopening the app starts at the beginning of that ayah.
+6. Tap **Stop** to review the current take. Turning a page or choosing a new starting word also stops the microphone and clears the previous take.
 
 The first recitation loads the models. Wait for **Listening** to start. **Following** means Hifz has matched your place. **Finding your place** means it is still searching. The small delay estimate compares the latest position’s audio timestamp with the time it appeared. It updates on new positions, turns amber at one second and includes the model’s normal recognition delay.
 
@@ -70,7 +72,7 @@ open build/Hifz.app
 
 The build links [Tilawa for Swift](https://github.com/yazinsai/tilawa/tree/v2.5.1/packages/tilawa-swift), bundles the pages and models, and verifies recitation using a clean recording and one with a missing ayah. The app is ad hoc signed for local use. Drag it to Applications to keep it after cleaning the build directory.
 
-Use **⌘F** to search, **←** to advance, **→** to go back, and **Space** to start or stop reciting. **W** reveals a word, **L** reveals a line and **H** toggles the page text. Allow microphone access on the first recitation.
+Use **⌘F** to search, **←** to advance, **→** to go back, and **Space** to start or stop reciting. **W** reveals a word, **L** reveals a line, **A** reveals an ayah and **H** toggles the page text. Allow microphone access on the first recitation.
 
 ## Android
 

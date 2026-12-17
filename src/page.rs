@@ -139,6 +139,8 @@ enum Style {
     Plain,
     Outside,
     Mistake,
+    HintedMistake,
+    Start,
     Heard,
     Hint,
 }
@@ -148,14 +150,16 @@ impl Style {
             return Self::Marker;
         };
         match () {
+            () if progress.mistaken(*at) && progress.hints.contains(at) => Self::HintedMistake,
             () if progress.mistaken(*at) => Self::Mistake,
             () if progress.hints.contains(at) => Self::Hint,
             () if progress.heard.contains(at) => Self::Heard,
-            () => match (display, at.surah == sel.surah && at.ayah >= sel.first) {
-                (Display::Read, true) => Self::Plain,
-                (Display::Read, false) => Self::Outside,
-                (Display::Recall, true) => Self::Hidden,
-                (Display::Recall, false) => Self::OutsideHidden,
+            () => match (display, sel.index(*at)) {
+                (Display::Read, Some(_)) => Self::Plain,
+                (Display::Read, None) => Self::Outside,
+                (Display::Recall, Some(0)) => Self::Start,
+                (Display::Recall, Some(_)) => Self::Hidden,
+                (Display::Recall, None) => Self::OutsideHidden,
             },
         }
     }
@@ -197,6 +201,23 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    pub fn word_at(&self, line: usize, x: f32) -> Option<Location> {
+        let content = &self.rows.get(line)?.content;
+        self.geometry
+            .positions(content)
+            .find_map(|(run, left, right)| match run.piece {
+                Piece::Word(at, _) if (left..right).contains(&x) => Some(at),
+                Piece::Word(..) | Piece::Marker => None,
+            })
+    }
+
+    pub fn select(&mut self, at: Location) {
+        if let Some(selection) =
+            Selection::from_word(words(self.rows.iter().map(|row| &row.content)), at)
+        {
+            self.selection = selection;
+        }
+    }
     pub fn step(&self) -> f32 {
         self.geometry.step as f32
     }
@@ -216,16 +237,7 @@ impl Sheet {
             .into_iter()
             .map(|line| Content::load(line, &face, host))
             .collect::<Result<Vec<_>>>()?;
-        let words: Vec<_> = content
-            .iter()
-            .enumerate()
-            .flat_map(|(i, c)| {
-                c.runs().iter().filter_map(move |r| match r.piece {
-                    Piece::Word(at, _) => Some((i, at)),
-                    Piece::Marker => None,
-                })
-            })
-            .collect();
+        let words: Vec<_> = words(content.iter()).collect();
         let selection = Selection::new(&words, preferred).context("empty page")?;
         let step = if number.0 <= 2 { 178 } else { 124 };
         let em = f32::from(face.units_per_em());
@@ -272,6 +284,15 @@ impl Sheet {
     }
 }
 
+fn words<'a>(rows: impl Iterator<Item = &'a Content>) -> impl Iterator<Item = (usize, Location)> {
+    rows.enumerate().flat_map(|(i, c)| {
+        c.runs().iter().filter_map(move |r| match r.piece {
+            Piece::Word(at, _) => Some((i, at)),
+            Piece::Marker => None,
+        })
+    })
+}
+
 fn styles(content: &Content, sel: &Selection, progress: &Progress, display: Display) -> Vec<Style> {
     content
         .runs()
@@ -287,6 +308,23 @@ struct Geometry {
     opening: bool,
 }
 impl Geometry {
+    // Use the same right-to-left advances for painting and hit testing, including markers.
+    fn positions<'a>(&self, content: &'a Content) -> impl Iterator<Item = (&'a Run, f32, f32)> {
+        let length = content.width() * self.scale;
+        let gaps = content.runs().len().saturating_sub(1) as f32;
+        let space = if !self.opening && length > MEASURE * 0.82 && gaps > 0. {
+            (MEASURE - length) / gaps
+        } else {
+            0.
+        };
+        let right = CENTER + (length + space * gaps) / 2.;
+        content.runs().iter().scan(right, move |right, run| {
+            let left = *right - run.shape.advance * self.scale;
+            let bounds = (run, left, *right);
+            *right = left - space;
+            Some(bounds)
+        })
+    }
     fn draw(&self, content: &Content, styles: &[Style]) -> Result<(Pixels, String)> {
         let height = self.step + 2 * BLEED;
         let mut pix = Pixmap::new(WIDTH, height).context("line size")?;
@@ -306,18 +344,9 @@ impl Geometry {
                 centered(&mut pix, shape, y, 1.38 * y);
             }
             Content::Basmala(shape) => centered(&mut pix, shape, y, 1.6 * y),
-            Content::Text(runs) => {
-                let length = content.width() * self.scale;
-                let gaps = runs.len().saturating_sub(1) as f32;
-                let space = if !self.opening && length > MEASURE * 0.82 && gaps > 0. {
-                    (MEASURE - length) / gaps
-                } else {
-                    0.
-                };
-                let mut right = CENTER + (length + space * gaps) / 2.;
-                for (run, style) in runs.iter().zip(styles) {
-                    let width = run.shape.advance * self.scale;
-                    let left = right - width;
+            Content::Text(_) => {
+                for ((run, left, right), style) in self.positions(content).zip(styles) {
+                    let width = right - left;
                     let pad = (width * 0.1).min(y * 0.11);
                     let ink = match style {
                         Style::Hidden | Style::OutsideHidden => {
@@ -335,8 +364,15 @@ impl Geometry {
                             );
                             None
                         }
-                        Style::Mistake => {
+                        Style::Start => {
+                            pill(&mut pix, left + pad, right - pad, y, y * 0.26, PINE);
+                            None
+                        }
+                        Style::Mistake | Style::HintedMistake => {
                             pill(&mut pix, left + pad, right - pad, y, y * 0.86, 0xfbe1d9);
+                            if *style == Style::HintedMistake {
+                                pill(&mut pix, left + pad, right - pad, y * 1.86, y * 0.08, GOLD);
+                            }
                             Some(RED)
                         }
                         Style::Plain => Some(INK),
@@ -366,7 +402,6 @@ impl Geometry {
                             Transform::from_row(self.scale, 0., 0., -self.scale, left, baseline),
                         );
                     }
-                    right = left - space;
                 }
             }
         }
