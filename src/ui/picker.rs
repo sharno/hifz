@@ -248,13 +248,26 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
         .px(5.)
         .child(stacked("Hifz", "حفظ", 18., PINE));
     #[cfg(target_arch = "wasm32")]
+    let update = s.update_ready;
+    #[cfg(not(target_arch = "wasm32"))]
+    let update = s.updates.available();
+    let (en, ar) = if update {
+        ("Update", "تحديث")
+    } else {
+        ("Settings", "الإعدادات")
+    };
     let header = header.child(el().w(10.)).child(
-        bilingual("offline", "Offline", "بلا إنترنت", |_| {
-            crate::web::open_offline()
+        bilingual("settings", en, ar, |_s| {
+            #[cfg(target_arch = "wasm32")]
+            crate::web::open_settings();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                _s.screen = Screen::Settings;
+            }
         })
-        .w(70.)
+        .w(74.)
         .h(42.)
-        .fill(Color::srgb(0xe5ede6)),
+        .fill(Color::srgb(if update { 0xf6dfb0 } else { 0xe5ede6 })),
     );
     let header = header.child(el().grow(1.)).child(
         col()

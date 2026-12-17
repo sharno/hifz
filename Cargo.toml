@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "hifz"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -26,6 +26,10 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4e
 rune-text = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6", default-features = false, features = ["woff2","text-full"] }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 ttf-parser = "0.25"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
+semver = "1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

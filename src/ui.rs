@@ -1,5 +1,7 @@
 use crate::{Host, page::*, practice::*};
 mod picker;
+#[cfg(not(target_arch = "wasm32"))]
+mod updates;
 use anyhow::{Context, Result};
 use book::{Chapter, Page, Section, Surah, Verse};
 use picker::{Tab, picker};
@@ -12,6 +14,8 @@ use rune::{
 enum Screen {
     Reader,
     Picker,
+    #[cfg(not(target_arch = "wasm32"))]
+    Settings,
     #[cfg(target_arch = "wasm32")]
     Loading(Page, Option<Verse>),
 }
@@ -27,10 +31,20 @@ pub struct Reader {
     take: Take,
     progress: Progress,
     display: Display,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) update_ready: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    updates: updates::Updates,
 }
 
 impl Reader {
-    pub fn new(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<Self> {
+    #[cfg(test)]
+    fn new(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<Self> {
+        let app = App::new(AppSpec::without_init("Hifz", (390., 844.), view));
+        Self::load(host, page, verse, &app)
+    }
+
+    fn load(host: Box<dyn Host>, page: Page, verse: Verse, _app: &App<Self>) -> Result<Self> {
         let chapters = serde_json::from_slice(&host.read("chapters.json")?)?;
         let page = Sheet::load(host.as_ref(), page, Some(verse), Display::Read)?;
         Ok(Self {
@@ -44,6 +58,10 @@ impl Reader {
             take: Take::Ready,
             progress: Progress::default(),
             display: Display::Read,
+            #[cfg(target_arch = "wasm32")]
+            update_ready: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            updates: updates::Updates::new(_app.handle()),
         })
     }
     fn chapter(&self, s: Surah) -> Option<&Chapter> {
@@ -495,6 +513,8 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
     let body = match s.screen {
         Screen::Reader => reader(s, width, h - top - bottom).key("reader-screen"),
         Screen::Picker => picker(s, width).key("menu-screen"),
+        #[cfg(not(target_arch = "wasm32"))]
+        Screen::Settings => s.updates.settings(),
         #[cfg(target_arch = "wasm32")]
         Screen::Loading(page, _) => el().w_full().h_full().center().child(label(
             format!("Loading page {}… · جارٍ تحميل الصفحة {}", page.0, page.0),
@@ -516,6 +536,8 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
 
 fn shortcut(s: &mut Reader, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match (s.screen, &ev.key) {
+        #[cfg(not(target_arch = "wasm32"))]
+        (Screen::Settings, Key::Escape) => s.screen = Screen::Picker,
         (Screen::Picker, Key::Escape) => {
             tx.blur();
             s.query.clear();
@@ -545,10 +567,11 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
     // Register the platform and paint hooks before creating the first window.
     #[cfg(target_vendor = "apple")]
     rune::ensure_el_hooks();
-    let state = Reader::new(host, page, verse).context("opening the Mushaf")?;
     let mut spec = AppSpec::without_init("Hifz · حفظ", (560., 780.), view);
     spec.on_key = Some(shortcut);
-    let app = spec.with_state(state);
+    let app = App::new(spec);
+    let state = Reader::load(host, page, verse, &app).context("opening the Mushaf")?;
+    let app = app.with_state(state);
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "windows"))]
     let app = app.on_focus(|s, focused, _| {
         // The Apple microphone permission dialog can take focus during startup.
@@ -718,7 +741,7 @@ mod tests {
         Ok(())
     }
 
-    fn tap(rt: &mut Runtime<Reader>, id: &str, t: f64) -> Result<()> {
+    pub(super) fn tap(rt: &mut Runtime<Reader>, id: &str, t: f64) -> Result<()> {
         let (x, y) = rt.find(id).context("missing control")?;
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);

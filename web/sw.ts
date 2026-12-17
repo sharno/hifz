@@ -1,10 +1,12 @@
 import shell from "../build/web/shell.json";
 import { base, cacheName, key, offline, type Asset } from "./cache";
+import { transfer } from "./progress";
 
 declare const self: ServiceWorkerGlobalScope;
 
 const files = [...shell, ...offline];
 const byURL = new Map(files.map(file => [new URL(file.path, base).href, file]));
+for (const file of shell) byURL.set(key(file), file);
 
 async function serve(cache: Cache, file: Asset, required = false): Promise<Response> {
   const saved = await cache.match(key(file));
@@ -30,11 +32,26 @@ self.addEventListener("install", event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
     const firstPage = offline.filter(file => file.path.startsWith("book/pages/1."));
-    await Promise.all([...shell, ...firstPage].map(file => serve(cache, file, true)));
+    const saved = new Set((await cache.keys()).map(request => request.url));
+    const pending = [...shell, ...firstPage].filter(file => !saved.has(key(file)));
+    const clients = await self.clients.matchAll({includeUncontrolled: true});
+    const total = pending.reduce((sum, file) => sum + file.bytes, 0);
+    const started = performance.now();
+    let loaded = 0;
+    await Promise.all(pending.map(async file => {
+      await serve(cache, file, true);
+      loaded += file.bytes;
+      const progress = transfer(loaded, total, performance.now() - started);
+      for (const client of clients) client.postMessage(progress);
+    }));
   })());
 });
 
-// Let already-open readers finish with the old code and assets before pruning.
+// Keep the current worker until the reader explicitly applies the verified download.
+self.addEventListener("message", event => {
+  if (event.data === "apply-update") event.waitUntil(self.skipWaiting());
+});
+
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);

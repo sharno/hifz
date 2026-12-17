@@ -2,11 +2,16 @@
   "name": "hifz-web",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "playwright test --browser=all --output=../build/web-tests"
+  },
   "dependencies": {
     "@tilawa/core": "2.5.1",
     "onnxruntime-web": "1.30.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
     "typescript": "5.9.3"
   }
 }

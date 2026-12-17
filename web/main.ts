@@ -1,7 +1,40 @@
-import init, { start, loaded, deliver } from "../build/web/app.js";
+import init, { start, loaded, deliver, version } from "../build/web/app.js";
 import { createTilawa, prepareMicrophone, type Tilawa } from "@tilawa/core/web";
-import { MicrophoneError, memoryStorage, type MemorizationPassage } from "@tilawa/core";
-import { offlineControls } from "./offline";
+import { MicrophoneError, memoryStorage, type MemorizationPassage, type LoadProgress } from "@tilawa/core";
+import { offlineControls, worker } from "./offline";
+import { transfer } from "./progress";
+import { key, type Asset } from "./cache";
+
+declare const READER: Asset;
+type Report = (message: string, fraction?: number, detail?: string) => void;
+
+async function reader(report: Report, cache: RequestCache) {
+  const stage = "Loading the reader…\nجارٍ تحميل القارئ…";
+  report(stage);
+  const started = performance.now();
+  const response = await fetch(key(READER), {cache});
+  if (!response.ok) throw new Error(`Reader download failed (${response.status})`);
+  if (!response.body || typeof TransformStream === "undefined") {
+    await init({module_or_path: response});
+    return;
+  }
+  let loaded = 0;
+  let updated = 0;
+  // Stream straight into wasm-bindgen so compilation overlaps the download.
+  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      controller.enqueue(chunk);
+      loaded += chunk.byteLength;
+      const now = performance.now();
+      if (now - updated >= 100 || loaded === READER.bytes) {
+        updated = now;
+        report(stage, loaded / READER.bytes, transfer(loaded, READER.bytes, now - started));
+      }
+    },
+    flush() { report("Preparing the reader…\nجارٍ تجهيز القارئ…"); },
+  }));
+  await init({module_or_path: new Response(body, {headers: {"Content-Type": "application/wasm"}})});
+}
 
 const assets = new Map<string, Uint8Array>();
 const pagePaths = (page: number) => [`pages/${page}.json`, `pages/${page}.woff2`];
@@ -9,7 +42,6 @@ const pagePaths = (page: number) => [`pages/${page}.json`, `pages/${page}.woff2`
 async function load(paths: readonly string[]) {
   await Promise.all(paths.map(async path => {
     const url = `book/${path}`;
-    const worker = navigator.serviceWorker;
     // The first bookmark can arrive before the new worker controls this tab.
     // Once it does, let it cache that page just like any later navigation.
     if (worker && !worker.controller && path.startsWith("pages/") && !path.startsWith("pages/1.")) {
@@ -34,6 +66,47 @@ function lastPage(): readonly [number, number, number] {
   return [1, 1, 1];
 }
 
+async function prepareEngine(signal: AbortSignal) {
+  const output = document.createElement("output");
+  output.id = "models";
+  output.textContent = "Loading recitation files…\nجارٍ تحميل ملفات التلاوة…";
+  document.body.append(output);
+  const remove = () => output.remove();
+  signal.addEventListener("abort", remove, {once: true});
+  const started = performance.now();
+  // The SDK fetches these in parallel, then prepares the audio engine.
+  const files = new Map<string, LoadProgress>();
+  let updated = 0;
+  function onProgress(event: LoadProgress) {
+    if (event.stage === "warmup") {
+      output.textContent = event.fraction === 1
+        ? "Preparing word checks…\nجارٍ تجهيز مراجعة الكلمات…"
+        : "Starting recitation engine…\nجارٍ تشغيل محرّك التلاوة…";
+      return;
+    }
+    files.set(event.stage, event);
+    const now = performance.now();
+    if (now - updated < 200 && event.fraction < 1) return;
+    updated = now;
+    output.textContent = Array.from(files.values(), file => {
+      const label = file.stage === "model" ? "Model · النموذج" : "Reference · المرجع";
+      return label + "\n" + transfer(file.loaded, file.total, file.fromCache ? 0 : now - started);
+    }).join("\n");
+  }
+  try {
+    return await createTilawa({
+      tier: "lite", models: "v3", telemetry: false, threads: 1, signal, onProgress,
+      // The service worker already persists both models. Avoid a second disk copy.
+      storage: !worker || worker.controller ? memoryStorage() : undefined,
+      assetBase: new URL("./", location.href).href,
+      wasmPaths: new URL("./ort/", location.href).href,
+    });
+  } finally {
+    signal.removeEventListener("abort", remove);
+    remove();
+  }
+}
+
 function recitation() {
   let engine: Tilawa | undefined;
   let active: AbortController | undefined;
@@ -49,13 +122,7 @@ function recitation() {
       if (signal.aborted) return;
       if (!engine) {
         send("loading");
-        engine = await createTilawa({
-          tier: "lite", models: "v3", telemetry: false, threads: 1, signal,
-          // The service worker already persists both models. Avoid a second disk copy.
-          storage: navigator.serviceWorker?.controller ? memoryStorage() : undefined,
-          assetBase: new URL("./", location.href).href,
-          wasmPaths: new URL("./ort/", location.href).href,
-        });
+        engine = await prepareEngine(signal);
         send("starting");
       }
       if (signal.aborted) return;
@@ -94,12 +161,12 @@ function recitation() {
   };
 }
 
-async function boot() {
+export async function boot(report: Report) {
   const openOffline = offlineControls();
   const saved = lastPage();
   Object.assign(globalThis, { hifz: {
     ...recitation(),
-    open_offline: openOffline,
+    open_settings: openOffline,
     asset: (path: string) => assets.get(path),
     ready: (page: number) => pagePaths(page).every(path => assets.has(path)),
     fetch_page(page: number) {
@@ -119,15 +186,12 @@ async function boot() {
       await load(pagePaths(1));
       return [1, 1, 1] as const;
     }),
-    init({module_or_path: "./app_bg.wasm"}),
+    reader(report, "default").catch(() => reader(report, "reload"))
+      .then(() => report("Opening the Mushaf…\nجارٍ فتح المصحف…")),
     load(["chapters.json", "sections.json", "titles.ttf", "basmala.ttf"]),
   ]);
+  report("Opening the library…\nجارٍ فتح الفهرس…");
+  const build = document.getElementById("version");
+  if (build) build.textContent = `Hifz ${version()}`;
   start(position[0], position[1], position[2]);
-  document.querySelector("main")?.remove();
 }
-
-boot().catch((error: unknown) => {
-  console.error(error);
-  const status = document.querySelector("main span");
-  if (status) status.textContent = "Couldn’t open Hifz. Please reload. · تعذّر فتح حفظ. أعد المحاولة.";
-});

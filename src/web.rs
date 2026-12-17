@@ -9,7 +9,7 @@ extern "C" {
     fn asset(path: &str) -> Option<Vec<u8>>;
     pub fn ready(page: u16) -> bool;
     pub fn fetch_page(page: u16);
-    pub fn open_offline();
+    pub fn open_settings();
     fn bookmark(page: u16, surah: u8, ayah: u16);
     fn begin(surah: u8, first: u16, last: u16);
     fn stop();
@@ -59,6 +59,20 @@ pub fn start(page: u16, surah: u8, ayah: u16) -> Result<(), JsError> {
         .map_err(|_| JsError::new("Already running"))?;
     app.run();
     Ok(())
+}
+
+#[wasm_bindgen]
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").into()
+}
+
+#[wasm_bindgen]
+pub fn update_ready(ready: bool) {
+    APP.with(|slot| {
+        if let Some(app) = slot.get() {
+            app.update(move |s, _| s.update_ready = ready)
+        }
+    });
 }
 
 #[wasm_bindgen]

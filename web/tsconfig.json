@@ -9,5 +9,5 @@
     "moduleResolution": "Bundler",
     "skipLibCheck": true
   },
-  "include": ["main.ts"]
+  "include": ["main.ts", "*.spec.ts"]
 }

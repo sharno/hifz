@@ -1,0 +1,103 @@
+import {expect, test, type Page, type Route} from "@playwright/test";
+import {fileURLToPath} from "node:url";
+import {transfer} from "./progress";
+
+const site = "https://sharno.github.io/hifz/";
+test.use({viewport: {width: 390, height: 844}, hasTouch: true, serviceWorkers: "block"});
+
+test.beforeEach(async ({page}) => {
+  if (process.env.HIFZ_LIVE) return;
+  await page.route(site + "**", route => {
+    const path = new URL(route.request().url()).pathname.slice("/hifz/".length);
+    return route.fulfill({path: fileURLToPath(new URL("../build/site/" + (path || "index.html"), import.meta.url))});
+  });
+});
+
+async function expectReader(page: Page) {
+  await expect(page.locator("canvas").first()).toBeVisible();
+  await expect(page.locator("#startup")).toHaveCount(0);
+}
+
+test("keeps the splash over the canvas until Rune presents the first frame", async ({page}) => {
+  await page.addInitScript(() => {
+    window.addEventListener("runepresent", () => {
+      const splash = document.getElementById("startup");
+      if (splash && splash.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))) {
+        document.documentElement.dataset.covered = "yes";
+      }
+    }, {once: true});
+  });
+  await page.goto(site);
+  await expectReader(page);
+  await expect(page.locator("html")).toHaveAttribute("data-covered", "yes");
+});
+
+test("retries a dropped script and reader download once", async ({page}) => {
+  await page.route("**/main.js?rev=*", route => route.abort(), {times:1});
+  await page.route("**/app_bg.wasm?rev=*", route => route.abort(), {times:1});
+  await page.goto(site);
+  await expectReader(page);
+});
+
+test("recovers via Retry after a persistent script failure", async ({page}) => {
+  await page.route("**/main.js*", route => route.abort());
+  await page.goto(site);
+  const retry = page.getByRole("button", {name: /Retry/});
+  await expect(retry).toBeVisible();
+  await page.unroute("**/main.js*");
+  await retry.click();
+  await expectReader(page);
+});
+
+test("a stalled reader offers retry and can still finish", async ({page}) => {
+  await page.clock.install();
+  const pending = new Promise<Route>((resolve, reject) => {
+    page.route("**/app_bg.wasm?rev=*", resolve, {times: 1}).catch(reject);
+  });
+  await page.goto(site, {waitUntil:"commit"});
+  const download = await pending;
+  await page.clock.fastForward(30000);
+  await expect(page.getByRole("button", {name: /Retry/})).toBeVisible();
+  await download.fallback();
+  await expectReader(page);
+});
+
+test("opens online even when the browser denies service worker access", async ({page}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "serviceWorker", {
+      get() { throw new DOMException("Access denied", "SecurityError"); },
+    });
+  });
+  await page.goto(site);
+  await expectReader(page);
+  await page.touchscreen.tap(100, 32);
+  await expect(page.locator("#update-status")).toContainText("storage");
+  await expect(page.locator("#update")).toBeHidden();
+});
+
+test("shows progress during first recitation and clears it on Stop", async ({page}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {getUserMedia: async () => new MediaStream()},
+    });
+  });
+  const pending = new Promise<Route>((resolve, reject) => {
+    page.route("**/models/**", resolve, {times: 1}).catch(reject);
+  });
+  await page.goto(site);
+  await expectReader(page);
+  await page.touchscreen.tap(280, 32);
+  await page.touchscreen.tap(335, 805);
+  await expect(page.locator("#models")).toContainText("Reference");
+  await expect(page.locator("#models")).toContainText("100%");
+  await page.touchscreen.tap(335, 805);
+  await expect(page.locator("#models")).toHaveCount(0);
+  await (await pending).abort();
+});
+
+test("shows decoded bytes and speed only after a useful sample", () => {
+  expect(transfer(1e6, 4e6, 100)).toBe("25% · 1.0 / 4.0 MB");
+  expect(transfer(1e6, 4e6, 500)).toBe("25% · 1.0 / 4.0 MB · 2.0 MB/s");
+  expect(transfer(1e6, 4e6, 2000)).toBe("25% · 1.0 / 4.0 MB · 500 KB/s");
+  expect(transfer(3e6, 4e6, 2000, 2e6)).toBe("75% · 3.0 / 4.0 MB · 500 KB/s");
+});

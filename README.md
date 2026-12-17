@@ -19,11 +19,19 @@ The first recitation loads the models. Wait for **Listening** to start. **Follow
 
 Recognition is fallible. A word without a warning can still be incorrect. Hifz saves your bookmark, never your audio. The microphone stops when the app goes into the background.
 
+## Updates
+
+Open **Settings** from the chapter list to see your version. On Android, iOS, macOS, Windows and Linux, only **Check for updates** contacts GitHub. If a newer build is available, tap **Download** to open the matching file in your browser. The iOS device package needs signing and provisioning before installation.
+
+The web app checks and saves verified updates in the background. Choose **Settings → Check for updates** to check manually. Tap **Apply & reload** when ready, or close all Hifz tabs and reopen the app.
+
 ## Web
 
-Open [Hifz](https://sharno.github.io/hifz/) and choose **Offline → Install Hifz** in supported browsers. On iPhone or iPad, use **Share → Add to Home Screen** in Safari.
+Open [Hifz](https://sharno.github.io/hifz/) and choose **Settings → Install Hifz** in supported browsers. On iPhone or iPad, use **Share → Add to Home Screen** in Safari.
 
-Hifz caches pages as you read. For the full Mushaf and recitation models, choose **Offline → Download** and keep the app open until it confirms offline access. You can pause and resume. Browser storage can be cleared or evicted, so check the offline status before traveling.
+Hifz caches pages as you read. For the full Mushaf and recitation models, choose **Settings → Offline → Download** and keep the app open until it confirms offline access. You can pause and resume. Progress and speed use uncompressed file sizes. Browser storage can be cleared or evicted, so check the offline status before traveling.
+
+If startup stalls for 15 seconds, Hifz offers **Retry**. A slow download can still finish while you wait.
 
 With Rust, Bun and wasm-bindgen on your PATH, run the following from the repository root. Serve `build/site` over HTTPS or localhost for microphone access. The [Pages workflow](.github/workflows/pages.yml) deploys from main.
 
@@ -31,6 +39,8 @@ With Rust, Bun and wasm-bindgen on your PATH, run the following from the reposit
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 cargo run --locked -p xtask -- web
+bun run --cwd web playwright install chromium firefox webkit
+bun run --cwd web test
 ```
 
 ## Windows and Linux
@@ -87,7 +97,7 @@ The APK is at `build/outputs/apk/debug/Hifz-debug.apk`. The [toolchain file](rus
 
 Without Nix, install rustup, cargo-ndk 4.1.2, curl, JDK 17, Android SDK 36, build tools 35.0.0 and NDK 28.2.13676358. Set `ANDROID_HOME` and `ANDROID_NDK_HOME` and run the Gradle wrapper directly.
 
-The first build downloads checksum-pinned models, a reference and the page archive. Hifz decodes each original QPC V2 WOFF2 font as its page opens. The app has no Internet permission and runs on first launch without a connection. Tilawa telemetry is disabled.
+The first build downloads checksum-pinned models, a reference and the page archive. Hifz decodes each original QPC V2 WOFF2 font as its page opens. Android grants Internet access at installation for the manual update check. Reading and recitation work offline from first launch. Tilawa telemetry is disabled.
 
 ## Manual reader preview
 

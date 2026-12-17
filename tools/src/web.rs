@@ -68,7 +68,6 @@ pub fn build() -> Result<()> {
     copy_files(Path::new("src/main/assets/notices"), &site.join("notices"))?;
     copy_files(&super::rune_path()?.join("assets/web"), site)?;
     fs::copy("macos/HifzMark.svg", site.join("HifzMark.svg"))?;
-    fs::copy("web/index.html", site.join("index.html"))?;
     fs::copy(
         "web/manifest.webmanifest",
         site.join("manifest.webmanifest"),
@@ -119,12 +118,20 @@ pub fn build() -> Result<()> {
                 .any(|prefix| f.path.starts_with(prefix))
         });
     write_index("offline", offline)?;
+    // Use the decoded size for progress and pin both boot requests to this build.
+    // Pages may cache compressed JS and Wasm independently across deployments.
+    let wasm = shell
+        .iter()
+        .find(|a| a.path == "app_bg.wasm")
+        .context("reader asset")?;
     run("bun", &["run", "--cwd", "web", "tsc"])?;
     run(
         "bun",
         &[
             "build",
             "web/main.ts",
+            "--define",
+            &format!("READER={}", serde_json::to_string(wasm)?),
             "--target",
             "browser",
             "--minify",
@@ -133,11 +140,19 @@ pub fn build() -> Result<()> {
         ],
     )?;
     let main = fs::read(site.join("main.js"))?;
-    shell.push(Asset {
-        path: "main.js".into(),
-        bytes: u64::try_from(main.len())?,
-        sha256: format!("{:x}", Sha256::digest(main)),
-    });
+    let index = fs::read_to_string("web/index.html")?
+        .replace("MAIN_SHA256", &format!("{:x}", Sha256::digest(&main)));
+    fs::write(site.join("index.html"), &index)?;
+    for (path, data) in [
+        ("main.js", main.as_slice()),
+        ("index.html", index.as_bytes()),
+    ] {
+        shell.push(Asset {
+            path: path.into(),
+            bytes: u64::try_from(data.len())?,
+            sha256: format!("{:x}", Sha256::digest(data)),
+        });
+    }
     write_index("shell", shell)?;
     run(
         "bun",

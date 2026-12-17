@@ -1,4 +1,13 @@
 import { cacheName, key, offline, type Asset } from "./cache";
+import { transfer } from "./progress";
+import { update_ready } from "../build/web/app.js";
+
+// In a restricted webview even reading navigator.serviceWorker can throw.
+function serviceWorker(): ServiceWorkerContainer | undefined {
+  try { return navigator.serviceWorker; }
+  catch { return undefined; }
+}
+export const worker = serviceWorker();
 
 declare global {
   interface WindowEventMap {
@@ -37,6 +46,99 @@ function installControls() {
   window.addEventListener("appinstalled", () => { install.hidden = true; });
 }
 
+const statuses = {
+  idle: "Check for a newer version.\nتحقّق من وجود إصدار أحدث.",
+  checking: "Checking for updates…\nجارٍ البحث عن تحديثات…",
+  installing: "Downloading and verifying app files…\nجارٍ تنزيل ملفات التطبيق والتحقّق منها…",
+  current: "You’re up to date.\nلديك أحدث إصدار.",
+  ready: "Update ready.\nالتحديث جاهز.",
+  applying: "Applying update…\nجارٍ تطبيق التحديث…",
+  failed: "Couldn’t check or download. Try again.\nتعذّر التحقّق أو التنزيل. أعد المحاولة.",
+  offline: "You’re offline. Try again when connected.\nلا يوجد اتصال بالإنترنت. أعد المحاولة عند الاتصال.",
+  unavailable: "Open in a browser with storage enabled for updates.\nافتح التطبيق في متصفّح يسمح بالتخزين للحصول على التحديثات.",
+};
+type Update = keyof typeof statuses;
+
+function updateControls(unavailable: () => void, refresh: () => void) {
+  const button = element("update", HTMLButtonElement);
+  const note = element("update-status", HTMLElement);
+  let state: Update = "checking";
+  let saving = false;
+  function display(next: Update) {
+    state = next;
+    const ready = next === "ready";
+    update_ready(ready);
+    note.textContent = ready && saving
+      ? "Pause the offline download to apply.\nأوقف التنزيل مؤقتًا لتطبيق التحديث."
+      : statuses[next];
+    button.hidden = next === "unavailable";
+    button.disabled = next === "checking" || next === "applying" || next === "installing" || (ready && saving);
+    button.textContent = ready ? "Apply & reload · تطبيق وإعادة تحميل" : "Check for updates · البحث عن تحديثات";
+  }
+  async function connect() {
+    if (!worker) {
+      display("unavailable");
+      return unavailable();
+    }
+    let controller = worker.controller;
+    worker.addEventListener("controllerchange", () => {
+      // Another tab may apply an update during recitation. Only reload the requesting tab.
+      if (state === "applying") return location.reload();
+      if (controller) display("ready");
+      controller = worker.controller;
+      refresh();
+    });
+    const registration = await worker.register("./sw.js", {updateViaCache: "none"});
+    function observe() {
+      const incoming = registration.installing;
+      if (!incoming) return;
+      display("installing");
+      incoming.addEventListener("statechange", () => {
+        if (incoming.state === "installed" && registration.active) display("ready");
+        if (incoming.state === "activated" && incoming === controller && state === "installing") display("idle");
+        if (incoming.state === "redundant" && state === "installing") {
+          display("failed");
+          if (!controller) unavailable();
+        }
+      });
+    }
+    registration.addEventListener("updatefound", observe);
+    worker.addEventListener("message", ({source, data}: MessageEvent<unknown>) => {
+      if (state === "installing" && source === registration.installing && typeof data === "string") {
+        note.textContent = statuses.installing + "\n" + data;
+      }
+    });
+    button.onclick = async () => {
+      if (state === "ready") {
+        if (!registration.waiting) return location.reload();
+        display("applying");
+        registration.waiting.postMessage("apply-update");
+        return;
+      }
+      if (!navigator.onLine) return display("offline");
+      display("checking");
+      try {
+        await registration.update();
+        if (state === "checking" && !registration.installing) display(registration.waiting ? "ready" : "current");
+      } catch { display("failed"); }
+    };
+    display(registration.waiting ? "ready" : "idle");
+    observe();
+    refresh();
+  }
+  // Don't compete with the first page by precaching the entire shell during startup.
+  window.addEventListener("runepresent", () => {
+    void connect().catch(() => {
+      display("unavailable");
+      unavailable();
+    });
+  }, {once: true});
+  return (busy: boolean) => {
+    saving = busy;
+    if (state === "ready") display(state);
+  };
+}
+
 export function offlineControls() {
   const dialog = element("offline", HTMLDialogElement);
   const note = element("note", HTMLElement);
@@ -53,9 +155,11 @@ export function offlineControls() {
     | {kind: "idle"; remaining: number; message: string}
     | {kind: "saving"; task: AbortController};
   let state: State = {kind: "checking"};
+  const setSaving = updateControls(() => display({kind: "unavailable"}), () => void refresh());
 
   function display(next: State) {
     state = next;
+    setSaving(next.kind === "saving");
     save.hidden = true;
     progress.hidden = true;
     switch (next.kind) {
@@ -85,7 +189,7 @@ export function offlineControls() {
 
   async function refresh(message = "Downloads stay on this device.\nتُحفظ التنزيلات على هذا الجهاز.") {
     if (state.kind === "saving") return;
-    if (!("serviceWorker" in navigator) || !navigator.serviceWorker.controller) return;
+    if (!worker?.controller) return;
     const snapshot = state;
     try {
       const remaining = bytes(await missing());
@@ -99,7 +203,9 @@ export function offlineControls() {
     display({kind: "saving", task});
     const result = async () => {
       const pending = await missing();
-      progress.value = total - bytes(pending);
+      const started = performance.now();
+      const saved = total - bytes(pending);
+      progress.value = saved;
       // Each fetch is served by our worker, which persists the response before
       // resolving. Bound parallelism so a phone needn't buffer the whole book.
       const queue = pending.values();
@@ -114,6 +220,7 @@ export function offlineControls() {
           await response.body?.cancel();
           task.signal.throwIfAborted();
           progress.value += file.bytes;
+          note.textContent = `Saving offline · جارٍ الحفظ\n${transfer(progress.value, total, performance.now() - started, saved)}`;
         }
       }
       await Promise.all(Array.from({length: 6}, next));
@@ -136,17 +243,6 @@ export function offlineControls() {
   };
 
   display(state);
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.addEventListener("controllerchange", () => void refresh());
-    navigator.serviceWorker.register("./sw.js", {updateViaCache: "none"})
-      .then(registration => {
-        registration.installing?.addEventListener("statechange", event => {
-          if (event.target instanceof ServiceWorker && event.target.state === "redundant"
-            && !navigator.serviceWorker.controller) display({kind: "unavailable"});
-        });
-        return refresh();
-      }).catch(() => display({kind: "unavailable"}));
-  } else { display({kind: "unavailable"}); }
 
   return (message = "") => {
     reason.hidden = !message;
