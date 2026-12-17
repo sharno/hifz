@@ -85,6 +85,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: rust
+        with:
+          path: target
+          key: ${{ matrix.runner }}-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Build Swift and Rust for ${{ matrix.platform }}
         env:
           TAG: ${{ github.event.release.tag_name }}
@@ -94,6 +99,12 @@ jobs:
           swift --version
           rustup target add "${{ matrix.target }}"
           cargo run --locked -p xtask -- "${{ matrix.platform }}"
+      # Reuse the compiled Rust dependencies even when Swift packaging fails.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.rust.outputs.cache-hit != 'true' && steps.rust.outputs.cache-primary-key != '' }}
+        with:
+          path: target
+          key: ${{ steps.rust.outputs.cache-primary-key }}
       - name: Verify and archive the universal app
         if: matrix.platform == 'universal'
         run: |

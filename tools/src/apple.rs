@@ -201,12 +201,11 @@ pub fn ios(platform: Ios) -> Result<()> {
     let path = String::from_utf8(output.stdout)?;
     super::assets()?;
     let libs = library(Some(rust))?;
+    // SwiftPM compiles Package.swift for macOS before cross-compiling Hifz.
+    // Pass the iOS SDK to the target only, leaving the host SDK intact.
     run(
-        "xcrun",
+        "swift",
         &[
-            "--sdk",
-            sdk,
-            "swift",
             "build",
             "--package-path",
             "macos",
