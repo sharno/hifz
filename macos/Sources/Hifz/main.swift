@@ -30,7 +30,11 @@ final class Recitation {
 
     private func listen(_ passage: Passage) async {
         do {
-            if engine == nil { engine = try await loadEngine(assets: assets) }
+            if engine == nil {
+                send(#"{"type":"loading"}"#)
+                engine = try await loadEngine(assets: assets)
+                send(#"{"type":"starting"}"#)
+            }
             guard let engine, case .preparing = recording else { return finish() }
             let session = try await engine.startMemorization(passage, policy: practicePolicy)
             defer { session.dispose() }

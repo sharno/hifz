@@ -2,7 +2,7 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <application android:label="Hifz" android:icon="@drawable/book"
+    <application android:label="Hifz" android:icon="@drawable/hifz_mark"
         android:allowBackup="false" android:theme="@style/AppTheme">
         <activity android:name=".MainActivity" android:exported="true"
             android:windowSoftInputMode="adjustNothing"

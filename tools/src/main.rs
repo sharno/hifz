@@ -198,6 +198,10 @@ fn assets() -> Result<()> {
 fn prepare_assets(site: Option<&Path>) -> Result<()> {
     let output = Path::new(OUTPUT);
     fs::create_dir_all(output.join("pages"))?;
+    // Native and web builds can run together. A concurrent copy can truncate
+    // the shared reference while we are reading it to align the pages.
+    let lock = fs::File::create("build/generated/book.lock")?;
+    lock.lock()?;
     let zip = download(
         "mushaf.zip",
         &format!("https://codeload.github.com/zonetecde/mushaf-layout/zip/{REV}"),
@@ -304,6 +308,10 @@ fn prepare_assets(site: Option<&Path>) -> Result<()> {
         output.join("chapters.json"),
         serde_json::to_vec(&alignment.chapters)?,
     )?;
+    if let Some(site) = site {
+        web::copy_files(output, &site.join("book"))?;
+        web::copy_files(&output.join("pages"), &site.join("book/pages"))?;
+    }
     Ok(())
 }
 

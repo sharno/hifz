@@ -94,8 +94,7 @@ impl Reader {
             if success {
                 self.open(page, verse);
             } else {
-                self.screen = Screen::Reader;
-                self.take = Take::Failed;
+                self.screen = Screen::Picker;
             }
         }
     }
@@ -119,7 +118,7 @@ impl Reader {
             return;
         };
         match self.take {
-            Take::Preparing | Take::Listening => {
+            Take::Preparing | Take::Loading | Take::Listening(..) => {
                 self.take = if mic.stop().is_ok() {
                     Take::Finishing
                 } else {
@@ -141,9 +140,12 @@ impl Reader {
     }
     pub fn deliver(&mut self, event: Event) {
         let previous = self.progress.clone();
-        self.take = self
-            .progress
-            .receive(self.take, &self.page.selection, event);
+        self.take = self.progress.receive(
+            self.take,
+            &self.page.selection,
+            event,
+            rune_time::Instant::now(),
+        );
         if self.progress != previous {
             self.redraw();
         }
@@ -154,6 +156,9 @@ impl Reader {
         let total = self.page.selection.words.len();
         match self.take {
             Take::Preparing => ("Starting microphone…".into(), MUTED),
+            Take::Loading => ("Loading recitation models…".into(), MUTED),
+            Take::Listening(_, Tracking::Waiting) => ("Listening · Start reciting".into(), PINE),
+            Take::Listening(_, Tracking::Finding(_)) => ("Finding your place…".into(), MUTED),
             Take::Finishing => ("Checking recitation…".into(), MUTED),
             Take::Failed => ("Couldn’t complete that action. Try again.".into(), RED),
             Take::Denied => ("Allow microphone access to recite.".into(), RED),
@@ -162,7 +167,7 @@ impl Reader {
                 Display::Read => ("Tap Recite to hide the words".into(), MUTED),
                 Display::Recall => ("Recite from memory or use a hint".into(), MUTED),
             },
-            Take::Listening | Take::Review => {
+            Take::Listening(_, Tracking::Following(_)) | Take::Review => {
                 if let Some((at, reason)) = self.progress.marks.values().max_by_key(|(at, _)| *at) {
                     (
                         format!(
@@ -174,12 +179,12 @@ impl Reader {
                         RED,
                     )
                 } else {
-                    let stage = if self.take == Take::Listening {
-                        "Listening"
-                    } else {
+                    let stage = if self.take == Take::Review {
                         "Review"
+                    } else {
+                        "Following"
                     };
-                    (format!("{stage}  ·  {count} of {total} words"), PINE)
+                    (format!("{stage}  ·  {count}/{total} words"), PINE)
                 }
             }
         }
@@ -310,8 +315,27 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         .center_y()
         .gap(6.)
         .px(4.)
-        .child(label(status, 13., 500., ink).grow(1.).shrink())
-        .child(button("toggle", toggle, Reader::toggle).w(62.));
+        .child(label(status, 13., 500., ink).grow(1.).shrink());
+    let controls = match s.take {
+        Take::Listening(_, Tracking::Finding(delay) | Tracking::Following(delay)) => {
+            let seconds = delay.as_secs_f32();
+            let color = if seconds >= 1.0 { 0x945315 } else { MUTED };
+            controls.child(
+                label(format!("{seconds:.1}s delay"), 11., 500., color)
+                    .key("delay")
+                    .label(format!("Estimated feedback delay {seconds:.1} seconds")),
+            )
+        }
+        Take::Ready
+        | Take::Preparing
+        | Take::Loading
+        | Take::Listening(_, Tracking::Waiting)
+        | Take::Finishing
+        | Take::Review
+        | Take::Denied
+        | Take::Failed => controls,
+    };
+    let controls = controls.child(button("toggle", toggle, Reader::toggle).w(62.));
     let done = s.progress.remaining(selection).is_empty();
     let hint = |key: &str, title: &str, h| {
         button(key, title, move |s| s.reveal(h))
@@ -417,7 +441,7 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
     spec.on_key = Some(shortcut);
     #[cfg(target_vendor = "apple")]
     return Ok(spec.with_state(state).on_focus(|s, focused, _| {
-        if !focused && s.take == Take::Listening {
+        if !focused && matches!(s.take, Take::Listening(..)) {
             s.recite();
         }
     }));

@@ -226,31 +226,37 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
         .center_y()
         .w_full()
         .px(5.)
-        .child(label("Hifz", 26., 700., PINE))
-        .child(el().grow(1.))
-        .child(
-            col()
-                .key("resume")
-                .role("button")
-                .label(format!(
-                    "Continue {name}, page {}, ayah {}",
-                    s.page.number.0, selection.first
-                ))
-                .h(48.)
-                .center()
-                .gap(2.)
-                .child(label(
-                    format!("Continue on page {}", s.page.number.0),
-                    11.,
-                    500.,
-                    MUTED,
-                ))
-                .child(label(resume, 15., 600., PINE))
-                .on_press(|s: &mut Reader| {
-                    s.query.clear();
-                    s.screen = Screen::Reader;
-                }),
-        );
+        .child(label("Hifz", 26., 700., PINE));
+    #[cfg(target_arch = "wasm32")]
+    let header = header.child(el().w(10.)).child(
+        button("offline", "Offline", |_| crate::web::open_offline())
+            .w(74.)
+            .h(36.)
+            .fill(Color::srgb(0xe5ede6)),
+    );
+    let header = header.child(el().grow(1.)).child(
+        col()
+            .key("resume")
+            .role("button")
+            .label(format!(
+                "Continue {name}, page {}, ayah {}",
+                s.page.number.0, selection.first
+            ))
+            .h(48.)
+            .center()
+            .gap(2.)
+            .child(label(
+                format!("Continue on page {}", s.page.number.0),
+                11.,
+                500.,
+                MUTED,
+            ))
+            .child(label(resume, 15., 600., PINE))
+            .on_press(|s: &mut Reader| {
+                s.query.clear();
+                s.screen = Screen::Reader;
+            }),
+    );
     col()
         .w_full()
         .h_full()

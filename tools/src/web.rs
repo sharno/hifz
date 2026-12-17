@@ -1,4 +1,6 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
 fn run(program: &str, args: &[&str]) -> Result<()> {
@@ -7,7 +9,7 @@ fn run(program: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn copy_files(source: &Path, dest: &Path) -> Result<()> {
+pub(super) fn copy_files(source: &Path, dest: &Path) -> Result<()> {
     fs::create_dir_all(dest)?;
     for file in fs::read_dir(source)? {
         let file = file?;
@@ -18,16 +20,60 @@ fn copy_files(source: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+#[derive(Serialize)]
+struct Asset {
+    path: String,
+    bytes: u64,
+    sha256: String,
+}
+
+fn catalog(site: &Path, dir: &Path) -> Result<Vec<Asset>> {
+    fs::read_dir(dir)?.try_fold(Vec::new(), |mut files, entry| {
+        let path = entry?.path();
+        if path.is_dir() {
+            files.extend(catalog(site, &path)?);
+        } else {
+            let mut hash = Sha256::new();
+            let bytes = std::io::copy(&mut fs::File::open(&path)?, &mut hash)?;
+            files.push(Asset {
+                path: path
+                    .strip_prefix(site)?
+                    .to_str()
+                    .context("asset name")?
+                    .replace('\\', "/"),
+                sha256: format!("{:x}", hash.finalize()),
+                bytes,
+            });
+        }
+        Ok(files)
+    })
+}
+
+fn write_index(name: &str, mut files: Vec<Asset>) -> Result<()> {
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    fs::write(
+        format!("build/web/{name}.json"),
+        serde_json::to_vec(&files)?,
+    )?;
+    Ok(())
+}
+
 pub fn build() -> Result<()> {
     let site = Path::new("build/site");
+    // Stale bundles would otherwise be included in the download list.
+    if site.exists() {
+        fs::remove_dir_all(site)?;
+    }
     super::prepare_assets(Some(site))?;
-    let book = Path::new(super::OUTPUT);
-    copy_files(book, &site.join("book"))?;
-    copy_files(&book.join("pages"), &site.join("book/pages"))?;
     copy_files(Path::new("src/main/assets/notices"), &site.join("notices"))?;
     copy_files(&super::rune_path()?.join("assets/web"), site)?;
-    fs::copy("macos/Icon.svg", site.join("Icon.svg"))?;
+    fs::copy("macos/HifzMark.svg", site.join("HifzMark.svg"))?;
     fs::copy("web/index.html", site.join("index.html"))?;
+    fs::copy(
+        "web/manifest.webmanifest",
+        site.join("manifest.webmanifest"),
+    )?;
+    copy_files(Path::new("web/icons"), &site.join("icons"))?;
 
     // Keep bindgen's declarations and snippets out of the published directory.
     // Bun resolves the generated imports and bundles them into the browser entry.
@@ -58,6 +104,21 @@ pub fn build() -> Result<()> {
     )?;
     fs::copy("build/web/app_bg.wasm", site.join("app_bg.wasm"))?;
     run("bun", &["install", "--cwd", "web", "--frozen-lockfile"])?;
+    let ort = Path::new("web/node_modules/onnxruntime-web/dist");
+    fs::create_dir_all(site.join("ort"))?;
+    for ext in ["wasm", "mjs"] {
+        let file = format!("ort-wasm-simd-threaded.jsep.{ext}");
+        fs::copy(ort.join(&file), site.join("ort").join(file))?;
+    }
+    let (offline, mut shell) = catalog(site, site)?
+        .into_iter()
+        .filter(|f| !f.path.starts_with("notices/"))
+        .partition::<Vec<_>, _>(|f| {
+            ["book/pages/", "reference/", "models/", "ort/"]
+                .iter()
+                .any(|prefix| f.path.starts_with(prefix))
+        });
+    write_index("offline", offline)?;
     run("bun", &["run", "--cwd", "web", "tsc"])?;
     run(
         "bun",
@@ -71,11 +132,28 @@ pub fn build() -> Result<()> {
             "build/site/main.js",
         ],
     )?;
-    let ort = Path::new("web/node_modules/onnxruntime-web/dist");
-    fs::create_dir_all(site.join("ort"))?;
-    for ext in ["wasm", "mjs"] {
-        let file = format!("ort-wasm-simd-threaded.jsep.{ext}");
-        fs::copy(ort.join(&file), site.join("ort").join(file))?;
-    }
-    Ok(())
+    let main = fs::read(site.join("main.js"))?;
+    shell.push(Asset {
+        path: "main.js".into(),
+        bytes: u64::try_from(main.len())?,
+        sha256: format!("{:x}", Sha256::digest(main)),
+    });
+    write_index("shell", shell)?;
+    run(
+        "bun",
+        &["run", "--cwd", "web", "tsc", "-p", "tsconfig.worker.json"],
+    )?;
+    run(
+        "bun",
+        &[
+            "build",
+            "web/sw.ts",
+            "--target",
+            "browser",
+            "--format=iife",
+            "--minify",
+            "--outfile",
+            "build/site/sw.js",
+        ],
+    )
 }

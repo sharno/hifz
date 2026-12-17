@@ -21,6 +21,7 @@ book = { path = "book" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+rune-time = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6", default-features = false, features = ["embedded-sans","accessibility","text-edit","wgsl-compiler","uber-shaders","woff2"] }
 rune-text = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6", default-features = false, features = ["woff2","text-full"] }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }

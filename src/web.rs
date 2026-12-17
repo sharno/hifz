@@ -9,6 +9,7 @@ extern "C" {
     fn asset(path: &str) -> Option<Vec<u8>>;
     pub fn ready(page: u16) -> bool;
     pub fn fetch_page(page: u16);
+    pub fn open_offline();
     fn bookmark(page: u16, surah: u8, ayah: u16);
     fn begin(surah: u8, first: u16, last: u16);
     fn stop();

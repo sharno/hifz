@@ -42,7 +42,13 @@ class MainActivity : RuneActivity() {
                     deliver("""{"type":"denied"}""")
                     return@launch
                 }
-                val loaded = engine ?: loadEngine(applicationContext).also { engine = it }
+                val loaded = engine ?: run {
+                    deliver("""{"type":"loading"}""")
+                    loadEngine(applicationContext).also {
+                        engine = it
+                        deliver("""{"type":"starting"}""")
+                    }
+                }
                 if (!stop.isCompleted) listen(loaded, Passage(surah, first, last), stop)
                 deliver("""{"type":"finished"}""")
             } catch (e: CancellationException) {

@@ -13,9 +13,15 @@ If you installed the original v0.1.0 Android debug build, uninstall it once befo
 3. Recognized words appear in green. Red marks show possible errors. Check the ayah and word number below the page. **Reveal word** and **Reveal line** show hints in gold. Use **Show** or **Hide** to toggle the full text.
 4. Tap **Stop** to finish checking. Tap **Recite** for a new attempt. To continue, move to the next page or select the next surah.
 
-Recognition is fallible. A word without a warning can still be incorrect. Hifz saves only the bookmark. The microphone stops when the app goes into the background.
+The first recitation loads the models. Wait for **Listening** to start. **Following** means Hifz has matched your place. **Finding your place** means it is still searching. The small delay estimate compares the latest position’s audio timestamp with the time it appeared. It updates on new positions, turns amber at one second and includes the model’s normal recognition delay.
+
+Recognition is fallible. A word without a warning can still be incorrect. Hifz saves your bookmark, never your audio. The microphone stops when the app goes into the background.
 
 ## Web
+
+Open [Hifz](https://sharno.github.io/hifz/) and choose **Offline → Install Hifz** in supported browsers. On iPhone or iPad, use **Share → Add to Home Screen** in Safari.
+
+Hifz caches pages as you read. For the full Mushaf and recitation models, choose **Offline → Download** and keep the app open until it confirms offline access. You can pause and resume. Browser storage can be cleared or evicted, so check the offline status before traveling.
 
 With Rust, Bun and wasm-bindgen on your PATH, run the following from the repository root. Serve `build/site` over HTTPS or localhost for microphone access. The [Pages workflow](.github/workflows/pages.yml) deploys from main.
 

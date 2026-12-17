@@ -24,7 +24,7 @@ fn icon() -> Result<()> {
                     "png",
                     "-Z",
                     &(scale * size).to_string(),
-                    "macos/Icon.svg",
+                    "macos/HifzMark.svg",
                     "--out",
                     &name,
                 ],
@@ -33,7 +33,13 @@ fn icon() -> Result<()> {
     }
     run(
         "iconutil",
-        &["-c", "icns", set, "-o", &format!("{RESOURCES}/Hifz.icns")],
+        &[
+            "-c",
+            "icns",
+            set,
+            "-o",
+            &format!("{RESOURCES}/HifzMark.icns"),
+        ],
     )
 }
 
@@ -237,7 +243,7 @@ pub fn ios(platform: Ios) -> Result<()> {
                 "png",
                 "-Z",
                 size,
-                "macos/Icon.svg",
+                "web/icons/hifz_mark-180.png",
                 "--out",
                 &format!("{dir}/Icon@{scale}x.png"),
             ],

@@ -198,6 +198,7 @@ dependencies = [
  "jni",
  "rune",
  "rune-text",
+ "rune-time",
  "serde",
  "serde_json",
  "tiny-skia",
