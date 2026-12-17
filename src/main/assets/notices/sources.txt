@@ -1,0 +1,14 @@
+Hifz uses Tilawa for on-device recitation checking.
+https://github.com/yazinsai/tilawa
+Listener tilawa-v3-lite-c16-l256-int8@1, verifier tilawa-v5-word-microscope-int8@1
+Reference ref-v3 from Tanzil (https://tanzil.net) via quran-transcript.
+See tilawa-LICENSE and tilawa-NOTICE.md for credits and terms.
+
+Madina Mushaf, Hafs 'an 'Asim, QPC V2 page fonts and basmala
+King Fahd Glorious Quran Printing Complex, Harf Information Technology.
+Surah titles by Ahmed Alaa Elgharib (Elgharib Surah Name V4).
+Layout from Quran Foundation via zonetecde/mushaf-layout
+https://github.com/zonetecde/mushaf-layout/tree/d826d1b6640483ae02707a050774e6b0665ffce2
+QPC page fonts were decompressed from WOFF2 for Android.
+Chapter names from https://api.quran.com/api/v4/chapters
+Third-party fonts and Quran data remain subject to their owners' terms.
