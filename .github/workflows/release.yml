@@ -108,7 +108,8 @@ jobs:
       - name: Verify and archive the universal app
         if: matrix.platform == 'universal'
         run: |
-          lipo build/Hifz.app/Contents/MacOS/Hifz -verify_arch arm64 x86_64
+          lipo build/Hifz.app/Contents/MacOS/Hifz -verify_arch arm64
+          lipo build/Hifz.app/Contents/MacOS/Hifz -verify_arch x86_64
           ditto -c -k --keepParent build/Hifz.app build/Hifz-macOS.zip
       - name: Verify the unsigned iPhone package
         if: matrix.platform == 'ios'
