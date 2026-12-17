@@ -45,7 +45,7 @@ jobs:
         run: |
           rustc --version
           cargo install cargo-ndk --version 4.1.2 --locked
-          sdkmanager "ndk;28.2.13676358"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Test and build the ARM64 release
         env:
