@@ -447,18 +447,18 @@ fn shortcut(s: &mut Reader, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn app(host: Box<dyn Host>, page: Page, surah: Surah) -> Result<App<Reader>> {
     // Swift's static linker can discard Rune's pre-main registration constructor.
     // Register the platform and paint hooks before creating the first window.
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     rune::ensure_el_hooks();
     let state = Reader::new(host, page, surah).context("opening the Mushaf")?;
     let mut spec = AppSpec::without_init("Hifz", (560., 780.), view);
     spec.on_key = Some(shortcut);
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     return Ok(spec.with_state(state).on_focus(|s, focused, _| {
         if !focused && s.take == Take::Listening {
             s.recite();
         }
     }));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     Ok(spec.with_state(state))
 }
 

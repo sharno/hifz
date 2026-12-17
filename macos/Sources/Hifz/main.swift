@@ -1,4 +1,7 @@
+import Foundation
+#if os(macOS)
 import AppKit
+#endif
 import HifzCore
 import HifzAudio
 import Tilawa
@@ -91,9 +94,11 @@ let callbacks = HifzHost(
 )
 if !hifz_run(callbacks, (1...604).contains(page) ? UInt16(page) : 1,
              (1...114).contains(surah) ? UInt8(surah) : 1) {
+    #if os(macOS)
     let alert = NSAlert()
     alert.messageText = "Hifz couldn’t open the Mushaf."
     alert.informativeText = "Reinstall the app to restore the bundled pages."
     alert.runModal()
+    #endif
     exit(1)
 }

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Hifz",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v16)],
     dependencies: [
         .package(url: "https://github.com/yazinsai/tilawa.git", exact: "2.5.1")
     ],
@@ -16,9 +16,9 @@ let package = Package(
             dependencies: ["HifzCore", "HifzAudio", .product(name: "Tilawa", package: "tilawa")],
             linkerSettings: [
                 .linkedLibrary("hifz_macos"), .linkedLibrary("iconv"),
-                .linkedFramework("AppKit"), .linkedFramework("Carbon"), .linkedFramework("Metal"),
-                .linkedFramework("QuartzCore"), .linkedFramework("Network"), .linkedFramework("IOKit"),
-                .linkedFramework("UniformTypeIdentifiers"), .linkedFramework("ApplicationServices"),
+                .linkedFramework("AppKit", .when(platforms: [.macOS])), .linkedFramework("Carbon", .when(platforms: [.macOS])), .linkedFramework("UIKit", .when(platforms: [.iOS])), .linkedFramework("Metal"),
+                .linkedFramework("QuartzCore"), .linkedFramework("Network"), .linkedFramework("IOKit", .when(platforms: [.macOS])),
+                .linkedFramework("UniformTypeIdentifiers"), .linkedFramework("ApplicationServices", .when(platforms: [.macOS])),
                 .linkedFramework("CoreVideo"), .linkedFramework("CoreText"), .linkedFramework("ImageIO")
             ]
         ),

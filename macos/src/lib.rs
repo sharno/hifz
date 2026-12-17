@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(target_vendor = "apple")]
 
 use anyhow::{Context, Result};
 use book::{Page, Surah};
@@ -20,12 +20,12 @@ pub struct HifzHost {
     stop: extern "C" fn(),
 }
 
-struct Mac {
+struct Apple {
     book: PathBuf,
     host: HifzHost,
 }
 
-impl Host for Mac {
+impl Host for Apple {
     fn read(&self, path: &str) -> Result<Vec<u8>> {
         Ok(std::fs::read(self.book.join(path))?)
     }
@@ -38,7 +38,7 @@ impl Host for Mac {
     }
 }
 
-impl Microphone for Mac {
+impl Microphone for Apple {
     fn begin(&self, selection: &Selection) -> Result<()> {
         (self.host.begin)(selection.surah.0, selection.first, selection.last);
         Ok(())
@@ -57,15 +57,17 @@ thread_local! {
 
 fn run(host: HifzHost, page: u16, surah: u8) -> Result<()> {
     let exe = std::env::current_exe()?;
-    let contents = exe
+    let bundle = exe.parent().context("Missing app bundle")?;
+    #[cfg(target_os = "macos")]
+    let bundle = bundle
         .parent()
-        .and_then(|p| p.parent())
-        .context("Missing app bundle")?;
-    let mac = Mac {
-        book: contents.join("Resources/book"),
+        .context("Missing Contents")?
+        .join("Resources");
+    let apple = Apple {
+        book: bundle.join("book"),
         host,
     };
-    let app = ui::app(Box::new(mac), Page(page), Surah(surah))?;
+    let app = ui::app(Box::new(apple), Page(page), Surah(surah))?;
     let handle = app.handle();
     DELIVER
         .with(|slot| {

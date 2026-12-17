@@ -1,4 +1,4 @@
-mod macos;
+mod apple;
 use anyhow::{Context, Result, bail, ensure};
 use book::{Chapter, Line, Location, Page, Surah, Token};
 use serde::Deserialize;
@@ -311,12 +311,15 @@ fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
         Some("host") => host(),
         Some("assets") => assets(),
-        Some("macos") => macos::build(),
+        Some("macos") => apple::macos(apple::Mac::Host),
+        Some("universal") => apple::macos(apple::Mac::Universal),
+        Some("ios") => apple::ios(apple::Ios::Device),
+        Some("simulator") => apple::ios(apple::Ios::Simulator),
         Some("clip") => {
             fs::create_dir_all("build/generated/clip")?;
             fs::copy(clip()?, "build/generated/clip/yasin.wav")?;
             Ok(())
         }
-        _ => bail!("usage: cargo run -p xtask -- assets|host|clip|macos"),
+        _ => bail!("usage: cargo run -p xtask -- assets|host|clip|macos|universal|ios|simulator"),
     }
 }
