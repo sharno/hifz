@@ -1,0 +1,143 @@
+use crate::{Host, Page, Selection, Surah, practice::Event, ui};
+use anyhow::{Context, Result};
+use jni::{
+    JNIEnv, JavaVM,
+    objects::{GlobalRef, JByteArray, JObject, JString, JValue},
+    sys::jint,
+};
+use rune::AppHandle;
+use std::cell::RefCell;
+
+struct Android {
+    vm: JavaVM,
+    activity: GlobalRef,
+}
+
+impl Host for Android {
+    fn read(&self, path: &str) -> Result<Vec<u8>> {
+        let mut env = self.vm.get_env()?;
+        let name = env.new_string(path)?;
+        let bytes = env
+            .call_method(
+                &self.activity,
+                "readAsset",
+                "(Ljava/lang/String;)[B",
+                &[JValue::Object(&name)],
+            )?
+            .l()?;
+        Ok(env.convert_byte_array(JByteArray::from(bytes))?)
+    }
+    fn save(&self, page: Page, surah: Surah) -> Result<()> {
+        self.vm.get_env()?.call_method(
+            &self.activity,
+            "save",
+            "(II)V",
+            &[i32::from(page.0).into(), i32::from(surah.0).into()],
+        )?;
+        Ok(())
+    }
+    fn microphone(&self) -> Option<&dyn crate::Microphone> {
+        Some(self)
+    }
+}
+
+impl crate::Microphone for Android {
+    fn begin(&self, selection: &Selection) -> Result<()> {
+        self.vm.get_env()?.call_method(
+            &self.activity,
+            "begin",
+            "(III)V",
+            &[
+                i32::from(selection.surah.0).into(),
+                i32::from(selection.first).into(),
+                i32::from(selection.last).into(),
+            ],
+        )?;
+        Ok(())
+    }
+    fn stop(&self) -> Result<()> {
+        self.vm
+            .get_env()?
+            .call_method(&self.activity, "finishTake", "()V", &[])?;
+        Ok(())
+    }
+}
+
+// Rune's entry point takes no parameters. The Activity and RuneView both initialize
+// on the Android main thread, which also delivers the SDK's collected events.
+enum Binding {
+    Detached,
+    Pending(Android, Page, Surah),
+    Running(AppHandle<ui::Reader>),
+}
+thread_local! { static BINDING:RefCell<Binding>=const {RefCell::new(Binding::Detached)}; }
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_sharno_hifz_MainActivity_attach(
+    mut env: JNIEnv,
+    activity: JObject,
+    page: jint,
+    surah: jint,
+) {
+    let attach = || -> Result<Binding> {
+        let host = Android {
+            vm: env.get_java_vm()?,
+            activity: env.new_global_ref(activity)?,
+        };
+        Ok(Binding::Pending(
+            host,
+            Page(page.try_into()?),
+            Surah(surah.try_into()?),
+        ))
+    };
+    match attach() {
+        Ok(binding) => {
+            BINDING.set(binding);
+        }
+        Err(e) => {
+            let _ = env.throw_new("java/lang/IllegalStateException", e.to_string());
+        }
+    }
+}
+
+fn start() {
+    if let Binding::Pending(host, page, surah) = BINDING.replace(Binding::Detached) {
+        match ui::app(Box::new(host), page, surah) {
+            Ok(app) => {
+                BINDING.set(Binding::Running(app.handle()));
+                app.run();
+            }
+            Err(e) => rune::App::new(rune::AppSpec::without_init(
+                "Hifz",
+                (400., 800.),
+                |message: &String, _| rune::text(message.clone()),
+            ))
+            .with_state(format!("{e:#}"))
+            .run(),
+        }
+    }
+}
+rune::android_main!(start);
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_sharno_hifz_MainActivity_deliver(
+    mut env: JNIEnv,
+    _: JObject,
+    json: JString,
+) {
+    let decode = |env: &mut JNIEnv| -> Result<Event> {
+        let data: String = env.get_string(&json)?.into();
+        serde_json::from_str(&data).context("Tilawa event")
+    };
+    if let Ok(event) = decode(&mut env) {
+        BINDING.with_borrow(|binding| {
+            if let Binding::Running(app) = binding {
+                app.update(move |s, _| s.deliver(event));
+            }
+        });
+    }
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_sharno_hifz_MainActivity_detach(_: JNIEnv, _: JObject) {
+    BINDING.set(Binding::Detached);
+}

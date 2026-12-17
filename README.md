@@ -1,6 +1,8 @@
 # Hifz
 
-An offline Android app for memorizing the Quran from the 604-page Madina Mushaf (Uthmani script, Hafs).
+Hifz is an offline Android app for memorizing the Quran from the 604-page Madina Mushaf (Uthmani script, Hafs).
+
+The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. The Android host connects Rune to the microphone, Tilawa SDK, assets and bookmark storage. The Rust `xtask` tool prepares the assets and stages Rune’s matching Android host from the locked Cargo dependency.
 
 Download the APK from [GitHub Releases](https://github.com/sharno/hifz/releases). If you installed the original v0.1.0 debug build, uninstall it once before switching to the release signing key. This clears your bookmark.
 
@@ -8,7 +10,7 @@ Download the APK from [GitHub Releases](https://github.com/sharno/hifz/releases)
 
 1. Tap the surah name to search in Arabic or English, enter a surah number, or jump to a page. Swipe right to advance a page. Hifz remembers the page and selected surah.
 2. Tap **Recite** to hide the text and start listening. Practice the displayed ayahs of the selected surah. On shared pages, tap another surah to switch before starting.
-3. Recognized words appear in green. Red marks show possible errors. Check the ayah and word number below the page. **Reveal Word** and **Reveal Line** show hints in gold. The eye toggles the full text.
+3. Recognized words appear in green. Red marks show possible errors. Check the ayah and word number below the page. **Reveal word** and **Reveal line** show hints in gold. Use **Show** or **Hide** to toggle the full text.
 4. Tap **Stop** to finish checking. Tap **Recite** for a new attempt. To continue, move to the next page or select the next surah.
 
 Recognition is fallible. A word without a warning can still be incorrect. Hifz saves only the bookmark. The microphone stops when the app goes into the background.
@@ -22,22 +24,36 @@ nix develop -c ./gradlew assembleDebug
 nix develop -c ./gradlew installDebug
 ```
 
-The APK is at `build/outputs/apk/debug/Hifz-debug.apk`. Add `-Pabi=x86_64` for an Intel emulator. Without Nix, install JDK 17, Android SDK 36 with build tools 35.0.0, Go and Google's woff2 tools, set ANDROID_HOME and run the Gradle wrapper directly.
+The APK is at `build/outputs/apk/debug/Hifz-debug.apk`. The [toolchain file](rust-toolchain.toml) selects Rust 1.100.1 and the ARM64 Android target through rustup. For an Intel emulator, run `rustup target add x86_64-linux-android` and add `-Pabi=x86_64` to the Gradle command.
 
-The first build downloads checksum-pinned models, a reference and the page archive. The app has no Internet permission and runs on first launch without a connection. Tilawa telemetry is disabled.
+Without Nix, install rustup, cargo-ndk 4.1.2, curl, JDK 17, Android SDK 36, build tools 35.0.0 and NDK 28.2.13676358. Set `ANDROID_HOME` and `ANDROID_NDK_HOME` and run the Gradle wrapper directly.
+
+The first build downloads checksum-pinned models, a reference and the page archive. Hifz decodes each original QPC V2 WOFF2 font as its page opens. The app has no Internet permission and runs on first launch without a connection. Tilawa telemetry is disabled.
+
+## Desktop preview
+
+Run these commands from the repository root to preview the same Rune reader and practice manually. The preview has no audio or persistent bookmark.
+
+```sh
+cargo run --locked -p xtask -- assets
+cargo run --locked --example reader
+```
 
 ## Verify
 
 ```sh
-nix develop -c ./gradlew testDebugUnitTest lintDebug
+nix develop -c ./gradlew prepareAssets lintRelease
+nix develop -c cargo fmt --all --check
+nix develop -c cargo clippy --workspace --all-targets --locked -- -D warnings
+nix develop -c cargo test --workspace --locked
 nix develop -c ./gradlew connectedDebugAndroidTest
 ```
 
-The second command needs a connected device or emulator. It checks the pages, glyphs, surah openings, both ONNX sessions and recognition of a Yā-Sīn clip with and without ayah 3. The test recording is packaged only in the test APK.
+Rust tests check the controls, hint and correction logic, all 77,433 words, glyph bounds and 114 surah openings. The last command needs a connected Android device or emulator. It checks both ONNX sessions and recognition of a Yā-Sīn clip with and without ayah 3. The test recording is packaged only in the test APK.
 
 ## Releases
 
-Publish a GitHub release or prerelease from a tag that includes the [release workflow](.github/workflows/release.yml). GitHub Actions runs the release unit tests and lint, builds for ARM64, signs the APK on a separate runner and attaches `Hifz.apk` to that release. A manual run verifies the build and signing without changing releases.
+Publish a GitHub release or prerelease from a tag that includes the [release workflow](.github/workflows/release.yml). GitHub Actions runs the Rust tests and lint, builds for ARM64, signs the APK on a separate runner and attaches `Hifz.apk` to that release. A manual run verifies the build and signing without changing releases.
 
 The Android version name comes from the tag with a leading `v` removed. The version code is the workflow run number plus one, reserving 1 for the original build. Keep the same workflow and signing key for updates.
 

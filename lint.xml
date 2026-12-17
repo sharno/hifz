@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- The upstream host catches missing network access. Hifz never requests biometrics. -->
+    <issue id="MissingPermission">
+        <ignore path="build/generated/rune/dev/rune/RuneView.kt" />
+        <ignore path="build/generated/rune/dev/rune/RuneUserPresence.kt" />
+    </issue>
+    <!-- Rune gates its isolated ApiXX helpers at their call sites and keeps legacy Back. -->
+    <issue id="NewApi">
+        <ignore path="build/generated/rune/dev/rune/RuneActivity.kt" />
+        <ignore path="build/generated/rune/dev/rune/RuneUserPresence.kt" />
+    </issue>
+    <issue id="GestureBackNavigation">
+        <ignore path="build/generated/rune/dev/rune/RuneActivity.kt" />
+    </issue>
+</lint>

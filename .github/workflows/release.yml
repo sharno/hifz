@@ -8,10 +8,30 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+
 jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the shared reader and every Mushaf page
+        run: |
+          rustc --version
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo run --locked -p xtask -- assets
+          cargo test --workspace --locked
+
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,16 +41,18 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Install WOFF2 tools
+      - name: Install the Rust Android toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y woff2
+          rustc --version
+          cargo install cargo-ndk --version 4.1.2 --locked
+          sdkmanager "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Test and build the ARM64 release
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           version=${TAG:-ci.$GITHUB_RUN_NUMBER}
-          ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease \
+          ./gradlew --no-daemon lintRelease assembleRelease \
             -PhifzVersionName="${version#v}" -PhifzVersionCode="$((GITHUB_RUN_NUMBER + 1))"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -42,7 +64,7 @@ jobs:
 
   # Keep signing credentials and release write access off the Gradle runner.
   sign:
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

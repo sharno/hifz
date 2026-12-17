@@ -1,0 +1,471 @@
+use crate::{Host, page::*, practice::*};
+use anyhow::{Context, Result};
+use book::{Chapter, Page, Surah};
+use rune::{
+    App, AppSpec, Color, Cx, El, Key, Phase, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col,
+    el, row, text, text_input,
+};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Screen {
+    Reader,
+    Picker,
+}
+
+pub struct Reader {
+    host: Box<dyn Host>,
+    chapters: Vec<Chapter>,
+    page: Sheet,
+    screen: Screen,
+    query: TextEdit,
+    take: Take,
+    progress: Progress,
+    display: Display,
+}
+
+impl Reader {
+    pub fn new(host: Box<dyn Host>, page: Page, surah: Surah) -> Result<Self> {
+        let chapters = serde_json::from_slice(&host.read("chapters.json")?)?;
+        let page = Sheet::load(host.as_ref(), page, Some(surah), Display::Read)?;
+        Ok(Self {
+            host,
+            chapters,
+            page,
+            screen: Screen::Reader,
+            query: TextEdit::new(""),
+            take: Take::Ready,
+            progress: Progress::default(),
+            display: Display::Read,
+        })
+    }
+    fn chapter(&self, s: Surah) -> Option<&Chapter> {
+        self.chapters.iter().find(|c| c.number == s)
+    }
+    fn open(&mut self, page: Page, surah: Option<Surah>) {
+        if self.take.active() || !(1..=604).contains(&page.0) {
+            return;
+        }
+        self.screen = Screen::Reader;
+        self.query.clear();
+        match Sheet::load(self.host.as_ref(), page, surah, self.display) {
+            Ok(sheet) => {
+                self.progress = Progress::default();
+                self.take = Take::Ready;
+                self.page = sheet;
+                if self.host.save(page, self.page.selection.surah).is_err() {
+                    self.take = Take::Failed;
+                }
+            }
+            Err(_) => self.take = Take::Failed,
+        }
+    }
+    fn redraw(&mut self) {
+        if self.page.paint(&self.progress, self.display).is_err() {
+            self.take = Take::Failed;
+        }
+    }
+    fn toggle(&mut self) {
+        self.display = match self.display {
+            Display::Read => Display::Recall,
+            Display::Recall => Display::Read,
+        };
+        self.redraw();
+    }
+    fn reveal(&mut self, hint: Hint) {
+        self.progress.reveal(&self.page.selection, hint);
+        self.display = Display::Recall;
+        self.redraw();
+    }
+    fn recite(&mut self) {
+        let Some(mic) = self.host.microphone() else {
+            self.display = Display::Recall;
+            self.progress = Progress::default();
+            self.redraw();
+            return;
+        };
+        match self.take {
+            Take::Preparing | Take::Listening => {
+                self.take = if mic.stop().is_ok() {
+                    Take::Finishing
+                } else {
+                    Take::Failed
+                };
+            }
+            Take::Finishing => {}
+            Take::Ready | Take::Denied | Take::Failed | Take::Review => {
+                self.display = Display::Recall;
+                self.progress = Progress::default();
+                self.take = if mic.begin(&self.page.selection).is_ok() {
+                    Take::Preparing
+                } else {
+                    Take::Failed
+                };
+                self.redraw();
+            }
+        }
+    }
+    pub fn deliver(&mut self, event: Event) {
+        let previous = self.progress.clone();
+        self.take = self
+            .progress
+            .receive(self.take, &self.page.selection, event);
+        if self.progress != previous {
+            self.redraw();
+        }
+    }
+
+    fn status(&self) -> (String, u32) {
+        let count = self.progress.heard.len();
+        let total = self.page.selection.words.len();
+        match self.take {
+            Take::Preparing => ("Starting microphone…".into(), MUTED),
+            Take::Finishing => ("Checking recitation…".into(), MUTED),
+            Take::Failed => ("Couldn’t complete that action. Try again.".into(), RED),
+            Take::Denied => ("Allow microphone access to recite.".into(), RED),
+            Take::Ready if self.host.microphone().is_none() => ("Manual practice".into(), MUTED),
+            Take::Ready => match self.display {
+                Display::Read => ("Tap Recite to hide the words".into(), MUTED),
+                Display::Recall => ("Recite from memory or use a hint".into(), MUTED),
+            },
+            Take::Listening | Take::Review => {
+                if let Some((at, reason)) = self.progress.marks.values().max_by_key(|(at, _)| *at) {
+                    (
+                        format!(
+                            "{}  ·  Ayah {}, word {}",
+                            reason.replace('_', " "),
+                            at.ayah,
+                            at.word
+                        ),
+                        RED,
+                    )
+                } else {
+                    let stage = if self.take == Take::Listening {
+                        "Listening"
+                    } else {
+                        "Review"
+                    };
+                    (format!("{stage}  ·  {count} of {total} words"), PINE)
+                }
+            }
+        }
+    }
+}
+
+fn label(value: impl Into<String>, size: f32, weight: f32, color: u32) -> El {
+    text(value.into())
+        .font(TextStyle::new(size, weight))
+        .color(Color::srgb(color))
+}
+fn button(key: &str, title: &str, action: impl Fn(&mut Reader) + 'static) -> El {
+    el().key(key.to_owned())
+        .role("button")
+        .label(title.to_owned())
+        .h(48.)
+        .center()
+        .radius(16.)
+        .child(label(title, 15., 600., PINE))
+        .on_press(action)
+}
+
+fn picker(s: &Reader) -> El {
+    let query = s.query.text.trim().to_lowercase();
+    let search = text_input(&s.query, TextStyle::new(16., 400.))
+        .key("query")
+        .label("Surah or page")
+        .placeholder("Surah name, number or page", Color::srgb(MUTED))
+        .h(48.)
+        .padding(12.)
+        .grow(1.)
+        .shrink()
+        .radius(12.)
+        .fill(Color::WHITE)
+        .color(Color::srgb(INK))
+        .on_edit(|s: &mut Reader| &mut s.query);
+    let mut list = col().w_full().gap(3.);
+    if let Ok(n @ 1..=604) = query.parse::<u16>() {
+        list = list.child(
+            button("jump", &format!("Open page {n}"), move |s| {
+                s.open(Page(n), None)
+            })
+            .w_full()
+            .fill(Color::srgb(0xe1ece4)),
+        );
+    }
+    let items = s.chapters.iter().filter(|c| {
+        c.name.to_lowercase().contains(&query)
+            || c.arabic.contains(&query)
+            || c.number.0.to_string() == query
+    });
+    let rows = items.fold(list, |list, c| {
+        let (id, page) = (c.number, c.page);
+        list.child(
+            row()
+                .key(format!("chapter-{}", id.0))
+                .role("button")
+                .label(c.name.clone())
+                .h(62.)
+                .w_full()
+                .center_y()
+                .px(10.)
+                .radius(12.)
+                .fill(Color::srgb(0xfffef9))
+                .child(label(id.0.to_string(), 14., 600., GOLD).w(38.))
+                .child(
+                    col()
+                        .grow(1.)
+                        .gap(3.)
+                        .child(label(c.name.clone(), 16., 600., INK))
+                        .child(label(format!("Page {}", page.0), 12., 400., MUTED)),
+                )
+                .child(label(c.arabic.clone(), 18., 500., PINE))
+                .on_press(move |s: &mut Reader| s.open(page, Some(id))),
+        )
+    });
+    col()
+        .w_full()
+        .h_full()
+        .gap(12.)
+        .px(6.)
+        .child(
+            row().gap(8.).w_full().child(search).child(
+                button("close", "Close", |s| {
+                    s.query.clear();
+                    s.screen = Screen::Reader;
+                })
+                .w(60.),
+            ),
+        )
+        .child(
+            col()
+                .key("chapters")
+                .w_full()
+                .grow(1.)
+                .shrink()
+                .scroll(ScrollSpec::default())
+                .child(rows),
+        )
+}
+
+fn paper(s: &Reader, width: f32, height: f32) -> El {
+    let aspect = s.page.rows.len() as f32 * s.page.step() / WIDTH as f32;
+    let w = (width - 20.)
+        .min((height - 6.) / (aspect + 2. * BLEED as f32 / WIDTH as f32))
+        .max(1.);
+    let h = w * s.page.step() / WIDTH as f32;
+    let bleed = w * BLEED as f32 / WIDTH as f32;
+    let body = s
+        .page
+        .rows
+        .iter()
+        .enumerate()
+        .fold(col().w(w), |body, (index, line)| {
+            body.child(
+                el().key(format!("line-{index}"))
+                    .size(w, h)
+                    .role("img")
+                    .label(line.label.clone())
+                    .child(
+                        el().absolute(0., -bleed)
+                            .size(w, h + 2. * bleed)
+                            .pixels_fit(&line.pixels, SurfaceFit::Fill),
+                    ),
+            )
+        });
+    let frame = el().padding(3.).border(1., Color::srgb(PINE)).child(
+        el().px(5.)
+            .py(bleed)
+            .border(0.7, Color::srgb(GOLD))
+            .child(body),
+    );
+    el().w_full()
+        .h(height)
+        .center()
+        .child(frame)
+        .on_drag(move |s: &mut Reader, drag, _| {
+            if !matches!(drag.phase, Phase::Up) || drag.cancelled || s.take.active() {
+                return;
+            }
+            if drag.dx.abs() > 48. && drag.dx.abs() > drag.dy.abs() {
+                let n = s.page.number.0;
+                s.open(Page(if drag.dx > 0. { n + 1 } else { n - 1 }), None);
+            } else if drag.dx.abs() < 10. && drag.dy.abs() < 10. {
+                let y = drag.y - (drag.h - h * s.page.rows.len() as f32) * 0.5;
+                if y >= 0.
+                    && let Some((id, heading)) =
+                        s.page.rows.get((y / h) as usize).and_then(Row::target)
+                {
+                    if heading && let Some(chapter) = s.chapter(id) {
+                        s.open(chapter.page, Some(id));
+                    } else if id != s.page.selection.surah {
+                        s.open(s.page.number, Some(id));
+                    }
+                }
+            }
+        })
+}
+fn reader(s: &Reader, width: f32, height: f32) -> El {
+    let selection = &s.page.selection;
+    let chapter = s
+        .chapter(selection.surah)
+        .map_or("Hifz", |c| c.name.as_str());
+    let n = s.page.number.0;
+    let busy = s.take.active();
+    let title = col()
+        .key("picker")
+        .role("button")
+        .label("Choose surah or page")
+        .grow(1.)
+        .center()
+        .gap(4.)
+        .h(56.)
+        .disabled(busy)
+        .child(label(format!("{chapter}  ▾"), 19., 600., PINE))
+        .child(label(
+            format!("Page {n}   ·   Ayah {}–{}", selection.first, selection.last),
+            13.,
+            400.,
+            MUTED,
+        ))
+        .on_press(|s: &mut Reader| s.screen = Screen::Picker);
+    let header = row()
+        .w_full()
+        .center_y()
+        .child(
+            button("next", "‹", move |s| s.open(Page(n + 1), None))
+                .label("Next page")
+                .w(48.)
+                .disabled(busy || n == 604),
+        )
+        .child(title)
+        .child(
+            button("previous", "›", move |s| s.open(Page(n - 1), None))
+                .label("Previous page")
+                .w(48.)
+                .disabled(busy || n == 1),
+        );
+    let (status, ink) = s.status();
+    let toggle = if s.display == Display::Read {
+        "Hide"
+    } else {
+        "Show"
+    };
+    let controls = row()
+        .w_full()
+        .center_y()
+        .gap(6.)
+        .px(4.)
+        .child(label(status, 13., 500., ink).grow(1.).shrink())
+        .child(button("toggle", toggle, Reader::toggle).w(62.));
+    let done = s.progress.remaining(selection).is_empty();
+    let hint = |key: &str, title: &str, h| {
+        button(key, title, move |s| s.reveal(h))
+            .grow(1.)
+            .fill(Color::srgb(0xe5ede6))
+            .disabled(done)
+    };
+    let mic = match s.host.microphone() {
+        None => "Reset",
+        Some(_) if busy => "Stop",
+        Some(_) => "Recite",
+    };
+    let actions = row()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .child(hint("word", "Reveal word", Hint::Word))
+        .child(
+            el().key("recite")
+                .role("button")
+                .label(mic)
+                .h(52.)
+                .grow(1.)
+                .radius(24.)
+                .center()
+                .fill(Color::srgb(if busy { RED } else { PINE }))
+                .disabled(s.take == Take::Finishing)
+                .child(label(mic, 16., 600., 0xffffff))
+                .on_press(Reader::recite),
+        )
+        .child(hint("line", "Reveal line", Hint::Line));
+    col()
+        .w_full()
+        .h_full()
+        .child(header)
+        .child(paper(s, width, (height - 156.).max(1.)))
+        .child(controls)
+        .child(actions)
+}
+
+pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
+    let (w, h) = cx.window_size();
+    let [top, right, bottom, left] = cx.safe_area();
+    let bottom = bottom.max(cx.keyboard_inset()) + 12.;
+    let top = top + 6.;
+    let body = match s.screen {
+        Screen::Reader => reader(s, w - left - right - 24., h - top - bottom),
+        Screen::Picker => picker(s),
+    };
+    col()
+        .w_full()
+        .h_full()
+        .fill(Color::srgb(PAPER))
+        .pt(top)
+        .pl(left + 12.)
+        .pr(right + 12.)
+        .pb(bottom)
+        .child(body)
+}
+pub fn app(host: Box<dyn Host>, page: Page, surah: Surah) -> Result<App<Reader>> {
+    let state = Reader::new(host, page, surah).context("opening the Mushaf")?;
+    let mut spec = AppSpec::without_init("Hifz", (412., 860.), view);
+    spec.on_key = Some(|s, ev, tx: &mut Tx| {
+        if ev.key == Key::Escape && s.screen == Screen::Picker {
+            tx.blur();
+            s.query.clear();
+            s.screen = Screen::Reader;
+            true
+        } else {
+            false
+        }
+    });
+    Ok(spec.with_state(state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    #[test]
+    fn controls_and_shared_page_selection() -> Result<()> {
+        let state = Reader::new(Box::new(crate::Local), Page(604), Surah(114))?;
+        let mut rt = Runtime::new(state, view, (412., 860.), Env::new(false, 2.));
+        rt.frame(0.);
+        let tap = |rt: &mut Runtime<Reader>, id: &str, t: f64| -> Result<()> {
+            let (x, y) = rt.find(id).context("missing control")?;
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(t);
+            Ok(())
+        };
+        tap(&mut rt, "word", 0.1)?;
+        assert_eq!(rt.state.progress.hints.len(), 1);
+        assert!(
+            rt.state
+                .progress
+                .hints
+                .iter()
+                .all(|at| at.surah == Surah(114))
+        );
+        tap(&mut rt, "line", 0.2)?;
+        assert!(rt.state.progress.hints.len() > 1);
+        tap(&mut rt, "picker", 0.3)?;
+        tap(&mut rt, "chapter-2", 0.4)?;
+        assert_eq!(rt.state.page.number, Page(2));
+        assert_eq!(rt.state.page.selection.surah, Surah(2));
+        assert_eq!(rt.state.progress, Progress::default());
+        tap(&mut rt, "next", 0.5)?;
+        assert_eq!(rt.state.page.number, Page(3));
+        Ok(())
+    }
+}

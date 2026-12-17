@@ -5,11 +5,16 @@
     <application android:label="Hifz" android:icon="@drawable/book"
         android:allowBackup="false" android:theme="@style/AppTheme">
         <activity android:name=".MainActivity" android:exported="true"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustNothing"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation|density|fontScale|locale|layoutDirection">
+            <meta-data android:name="dev.rune.lib_name" android:value="hifz" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name="dev.rune.RuneClipboardProvider"
+            android:authorities="com.sharno.hifz.rune.clipboard"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>
