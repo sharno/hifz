@@ -106,7 +106,10 @@ export function offlineControls() {
       async function next() {
         for (const file of queue) {
           task.signal.throwIfAborted();
-          const response = await fetch(file.path, {signal: task.signal});
+          // One dropped request among 1,200+ files shouldn't pause the whole book.
+          // The worker rejects failed responses and verifies every retry's hash.
+          const fetchFile = () => fetch(file.path, {signal: task.signal});
+          const response = await fetchFile().catch(fetchFile);
           if (!response.ok) throw new Error(file.path);
           await response.body?.cancel();
           task.signal.throwIfAborted();
