@@ -53,8 +53,14 @@ jobs:
           rustc --version
           rustup target add "${{ matrix.target }}"
           cargo install cargo-ndk --version 4.1.2 --locked
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          # A truncated NDK download can otherwise block all six release assets.
+          ndk=28.2.13676358
+          for attempt in 1 2 3; do
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" && break
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
       - name: Test and build the ${{ matrix.abi }} release
         env:
           TAG: ${{ github.event.release.tag_name }}
