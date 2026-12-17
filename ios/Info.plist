@@ -26,6 +26,6 @@
         </dict>
     </dict>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Hifz listens to your recitation to reveal words and flag possible mistakes. Audio stays on your device.</string>
+    <string>Hifz checks your recitation on this device. يستمع حفظ إلى تلاوتك ويراجعها على جهازك.</string>
 </dict>
 </plist>

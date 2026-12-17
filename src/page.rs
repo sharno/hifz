@@ -294,7 +294,7 @@ impl Geometry {
         let mut label = String::new();
         match content {
             Content::Heading(s, shape) => {
-                label = format!("Surah {}", s.0);
+                label = format!("Surah {} · سورة {}", s.0, s.0);
                 pill(&mut pix, 12., 1188., y, y * 0.84, 0xe1ece4);
                 for x in [158., 1042.] {
                     for (radius, ink) in [(0.31, GOLD), (0.22, PINE), (0.09, PAPER)] {

@@ -17,6 +17,14 @@ impl Tab {
         }
     }
 
+    fn arabic(self) -> &'static str {
+        match self {
+            Self::Surahs => "السور",
+            Self::Juz => "الأجزاء",
+            Self::Rub => "الأرباع",
+        }
+    }
+
     fn number(self, section: &Section) -> Option<u8> {
         match self {
             Self::Surahs => {
@@ -53,7 +61,8 @@ fn entry(section: &Section, chapter: &Chapter, number: u8, width: f32) -> El {
     } = section;
     let (page, start) = (*page, *start);
     let name = &chapter.name;
-    let subtitle = format!("Ayah {}  ·  p. {}", start.ayah, page.0);
+    let subtitle = format!("Ayah {} · p. {}", start.ayah, page.0);
+    let arabic = format!("آية {} · ص {}", start.ayah, page.0);
     let size = if width < 350. { 14. } else { 16. };
     let preview = if width < 375. {
         opening
@@ -67,8 +76,11 @@ fn entry(section: &Section, chapter: &Chapter, number: u8, width: f32) -> El {
     row()
         .key(format!("entry-{}-{}", start.surah.0, start.ayah))
         .role("button")
-        .label(format!("{number}  {name}  {subtitle}  {opening}"))
-        .h(70.)
+        .label(format!(
+            "{number}  {name}  {}  {subtitle}  {arabic}  {opening}",
+            chapter.arabic
+        ))
+        .h(80.)
         .w_full()
         .center_y()
         .gap(10.)
@@ -100,7 +112,11 @@ fn entry(section: &Section, chapter: &Chapter, number: u8, width: f32) -> El {
                         .center_y()
                         .w_full()
                         .gap(4.)
-                        .child(label(subtitle, 12., 400., MUTED))
+                        .child(
+                            col()
+                                .child(label(subtitle, 11., 400., MUTED))
+                                .child(label(arabic, 12., 400., MUTED)),
+                        )
                         .child(el().grow(1.))
                         .child(label(preview, size, 400., INK)),
                 ),
@@ -127,19 +143,21 @@ fn list(s: &Reader, width: f32, query: &str) -> El {
     let rows = col().w_full().gap(5.);
     let rows = if let Some(n) = page {
         rows.child(
-            button("jump", &format!("Open page {n}"), move |s| {
-                s.open(Page(n), None)
-            })
+            button(
+                "jump",
+                &format!("Open page {n}   ·   افتح الصفحة {n}"),
+                move |s| s.open(Page(n), None),
+            )
             .w_full()
             .fill(Color::srgb(0xe1ece4)),
         )
     } else if items.is_empty() {
-        rows.child(
-            el().h(90.)
-                .w_full()
-                .center()
-                .child(label("No matches", 16., 500., MUTED)),
-        )
+        rows.child(el().h(90.).w_full().center().child(label(
+            "No matches   ·   لا توجد نتائج",
+            16.,
+            500.,
+            MUTED,
+        )))
     } else {
         rows
     };
@@ -155,7 +173,8 @@ fn list(s: &Reader, width: f32, query: &str) -> El {
                         .px(4.)
                         .w_full()
                         .child(label(format!("JUZ  {}", section.juz.0), 12., 700., PINE))
-                        .child(el().h(1.).grow(1.).fill(Color::srgb(0xdde2d7))),
+                        .child(el().h(1.).grow(1.).fill(Color::srgb(0xdde2d7)))
+                        .child(label(format!("الجزء {}", section.juz.0), 14., 600., PINE)),
                 ),
                 _ => rows,
             };
@@ -167,10 +186,10 @@ fn list(s: &Reader, width: f32, query: &str) -> El {
 
 pub(super) fn picker(s: &Reader, width: f32) -> El {
     let query = normalize(&s.query.text);
-    let search = text_input(&s.query, TextStyle::new(16., 400.))
+    let search = text_input(&s.query, TextStyle::new(14., 400.))
         .key("query")
-        .label("Search by name, opening words, number or page")
-        .placeholder("Name, opening words, number or page", Color::srgb(MUTED))
+        .label("Search by name, opening words, number or page · بحث بالاسم أو أول الكلمات أو الرقم أو الصفحة")
+        .placeholder(if width < 365. {"Search · بحث بالاسم أو الرقم"} else {"Name, opening or page  ·  اسم أو مطلع أو صفحة"}, Color::srgb(MUTED))
         .h(50.)
         .padding(12.)
         .grow(1.)
@@ -186,7 +205,7 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
         bar.child(
             button("clear", "×", |s| s.query.clear())
                 .w(40.)
-                .label("Clear search"),
+                .label("Clear search · مسح البحث"),
         )
     };
     let tabs = [Tab::Surahs, Tab::Juz, Tab::Rub].into_iter().fold(
@@ -201,16 +220,16 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
             tabs.child(
                 el().key(tab.title())
                     .role("button")
-                    .label(tab.title())
+                    .label(format!("{} · {}", tab.title(), tab.arabic()))
                     .grow(1.)
-                    .h(40.)
+                    .h(44.)
                     .radius(13.)
                     .center()
                     .fill(Color::srgb(if active { PINE } else { 0xe5ede6 }))
-                    .child(label(
+                    .child(stacked(
                         tab.title(),
-                        15.,
-                        600.,
+                        tab.arabic(),
+                        13.,
                         if active { 0xffffff } else { PINE },
                     ))
                     .on_press(move |s: &mut Reader| s.tab = tab),
@@ -218,40 +237,55 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
         },
     );
     let selection = &s.page.selection;
-    let name = s
-        .chapter(selection.surah)
-        .map_or("Mushaf", |c| c.name.as_str());
-    let resume = format!("{}  ·  {}:{}  ›", name, selection.surah.0, selection.first);
+    let name = s.chapter(selection.surah).map_or_else(
+        || "Mushaf · المصحف".to_owned(),
+        |c| format!("{} · {}", c.name, c.arabic),
+    );
+    let resume = format!("{name}  {}:{}  ›", selection.surah.0, selection.first);
     let header = row()
         .center_y()
         .w_full()
         .px(5.)
-        .child(label("Hifz", 26., 700., PINE));
+        .child(stacked("Hifz", "حفظ", 18., PINE));
     #[cfg(target_arch = "wasm32")]
-    let header = header.child(el().w(10.)).child(
-        button("offline", "Offline", |_| crate::web::open_offline())
-            .w(74.)
-            .h(36.)
+    let header = if crate::web::bundled() {
+        header
+    } else {
+        header.child(el().w(10.)).child(
+            bilingual("offline", "Offline", "بلا إنترنت", |_| {
+                crate::web::open_offline()
+            })
+            .w(70.)
+            .h(42.)
             .fill(Color::srgb(0xe5ede6)),
-    );
+        )
+    };
     let header = header.child(el().grow(1.)).child(
         col()
             .key("resume")
             .role("button")
             .label(format!(
-                "Continue {name}, page {}, ayah {}",
-                s.page.number.0, selection.first
+                "Continue {name}, page {}, ayah {} · تابع من صفحة {}، آية {}",
+                s.page.number.0, selection.first, s.page.number.0, selection.first
             ))
             .h(48.)
             .center()
             .gap(2.)
             .child(label(
-                format!("Continue on page {}", s.page.number.0),
+                format!(
+                    "Continue p. {} · تابع من صفحة {}",
+                    s.page.number.0, s.page.number.0
+                ),
                 11.,
                 500.,
                 MUTED,
             ))
-            .child(label(resume, 15., 600., PINE))
+            .child(label(
+                resume,
+                if width < 360. { 11. } else { 13. },
+                600.,
+                PINE,
+            ))
             .on_press(|s: &mut Reader| {
                 s.query.clear();
                 s.screen = Screen::Reader;

@@ -30,13 +30,6 @@ jobs:
           cargo test --workspace --locked
 
   android:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {abi: arm64-v8a, target: aarch64-linux-android}
-          - {abi: armeabi-v7a, target: armv7-linux-androideabi}
-          - {abi: x86_64, target: x86_64-linux-android}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -51,7 +44,7 @@ jobs:
       - name: Install the Rust Android toolchain
         run: |
           rustc --version
-          rustup target add "${{ matrix.target }}"
+          rustup target add aarch64-linux-android
           cargo install cargo-ndk --version 4.1.2 --locked
           # A truncated NDK download can otherwise block all six release assets.
           ndk=28.2.13676358
@@ -61,20 +54,70 @@ jobs:
             sleep "$((attempt * 5))"
           done
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
-      - name: Test and build the ${{ matrix.abi }} release
+      - name: Test and build the ARM64 release
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           version=${TAG:-ci.$GITHUB_RUN_NUMBER}
-          ./gradlew --no-daemon lintRelease assembleRelease -Pabi="${{ matrix.abi }}" \
+          ./gradlew --no-daemon lintRelease assembleRelease -Pabi=arm64-v8a \
             -PhifzVersionName="${version#v}" -PhifzVersionCode="$((GITHUB_RUN_NUMBER + 1))"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unsigned-${{ matrix.abi }}
+          name: unsigned-arm64-v8a
           path: build/outputs/apk/release/Hifz-release-unsigned.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - name: Package Windows and Linux with the offline reader
+        env:
+          TAG: ${{ github.event.release.tag_name || 'v0.0.0' }}
+        run: |
+          rustup target add wasm32-unknown-unknown
+          pkg=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
+          curl --retry 3 -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$pkg.tar.gz" -o bindgen.tar.gz
+          echo '9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  bindgen.tar.gz' | sha256sum -c
+          tar -xzf bindgen.tar.gz "$pkg/wasm-bindgen"
+          PATH="$PWD/$pkg:$PATH" cargo run --locked -p xtask -- desktop
+      - name: Launch packaged Linux app
+        run: |
+          tar -xzf build/Hifz-Linux-x64.tar.gz
+          xvfb-run -a ./Hifz-linux-x64/Hifz --hifz-smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop
+          path: |
+            build/Hifz-Linux-x64.tar.gz
+            build/Hifz-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop
+      - name: Launch packaged Windows app
+        run: |
+          Expand-Archive Hifz-Windows-x64.zip
+          $app = Start-Process .\Hifz-Windows-x64\Hifz-win32-x64\Hifz.exe -ArgumentList '--hifz-smoke' -PassThru -Wait
+          exit $app.ExitCode
 
   apple:
     # Use Swift 6.4 for universal builds. Swift 6.3 copies ONNX twice.
@@ -154,7 +197,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: unsigned-*
+          name: unsigned-arm64-v8a
       - name: Sign and verify
         env:
           KEYSTORE: ${{ secrets.HIFZ_KEYSTORE }}
@@ -165,36 +208,32 @@ jobs:
           trap 'rm -- "$key"' EXIT
           printf '%s' "$KEYSTORE" | base64 --decode > "$key"
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            apk="Hifz-$abi.apk"
-            if [[ "$abi" == arm64-v8a ]]; then apk=Hifz.apk; fi
-            "$signer" sign --ks "$key" --ks-key-alias hifz --ks-pass env:STORE_PASSWORD \
-              --out "$apk" "unsigned-$abi/Hifz-release-unsigned.apk"
-            "$signer" verify --print-certs "$apk"
-          done
+          "$signer" sign --ks "$key" --ks-key-alias hifz --ks-pass env:STORE_PASSWORD \
+            --out Hifz.apk Hifz-release-unsigned.apk
+          "$signer" verify --print-certs Hifz.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
-          path: '*.apk'
+          path: Hifz.apk
           if-no-files-found: error
           compression-level: 0
 
   publish:
     if: github.event_name == 'release'
-    needs: [sign, apple]
+    needs: [sign, apple, windows]
     permissions:
       contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{android,universal,ios,simulator}'
+          pattern: '{android,universal,ios,simulator,desktop}'
           merge-multiple: true
       - name: Attach all builds to the published release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          files=(Hifz.apk Hifz-armeabi-v7a.apk Hifz-x86_64.apk Hifz-macOS.zip Hifz-iOS-unsigned.ipa Hifz-iOS-simulator.zip)
+          files=(Hifz.apk Hifz-Linux-x64.tar.gz Hifz-Windows-x64.zip Hifz-macOS.zip Hifz-iOS-unsigned.ipa Hifz-iOS-simulator.zip)
           sha256sum "${files[@]}" > SHA256SUMS
           gh release upload "$TAG" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

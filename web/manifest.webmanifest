@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Hifz · Quran memorization",
+  "name": "Hifz · حفظ القرآن الكريم",
   "short_name": "Hifz",
-  "description": "Memorize the Quran with the Madina Mushaf and on-device recitation feedback.",
+  "description": "Memorize the Quran with the Madina Mushaf and on-device recitation feedback. احفظ القرآن بمصحف المدينة وراجع تلاوتك على جهازك.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

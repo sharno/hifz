@@ -8,7 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icons/hifz_mark-180.png">
-<title>Hifz · Quran memorization</title>
+<title>Hifz · حفظ القرآن الكريم</title>
 <link rel="icon" type="image/svg+xml" href="./HifzMark.svg">
 <style>
   html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:#faf8f1;color:#10594d;font:16px system-ui}
@@ -26,17 +26,21 @@
   #note,#install-help{font-size:14px;color:#536a62}
   #install-help{margin-bottom:0}
   #install{background:#e5ede6;color:#10594d;margin-top:10px}
+  [lang=ar]{direction:rtl;display:block;font-size:1.08em;text-align:right}
+  h2{font-size:18px}
+  dialog{max-height:calc(100dvh - 80px);overflow:auto}
+  #note,#reason{white-space:pre-line;unicode-bidi:plaintext}
 </style>
-<main aria-live="polite"><img src="./HifzMark.svg" alt="Hifz"><span>Opening the Mushaf…</span></main>
+<main aria-live="polite"><img src="./HifzMark.svg" alt="Hifz · حفظ"><span>Opening the Mushaf… · جارٍ فتح المصحف…</span></main>
 <dialog id="offline" aria-labelledby="title">
-  <header><h2 id="title">Offline practice</h2><button id="close" aria-label="Close">×</button></header>
+  <header><h2 id="title">Offline · بلا إنترنت</h2><button id="close" aria-label="Close · إغلاق">×</button></header>
   <p id="reason" hidden></p>
-  <p>Pages you open are saved automatically. Download all 604 pages and both recitation models to practice anywhere.</p>
-  <progress id="progress" aria-label="Offline download" hidden></progress>
+  <p>Pages you open are saved automatically. Download all 604 pages and both recitation models to practice anywhere.<span lang="ar">تُحفظ الصفحات التي تفتحها تلقائيًا. نزّل صفحات المصحف الـ٦٠٤ ونموذجي التلاوة للتسميع بلا إنترنت.</span></p>
+  <progress id="progress" aria-label="Offline download · تنزيل للاستخدام بلا إنترنت" hidden></progress>
   <p id="note" role="status"></p>
-  <button id="save" hidden>Download</button>
-  <button id="install" hidden>Install Hifz</button>
-  <p id="install-help">On iPhone or iPad, open Hifz in Safari and choose <b>Share → Add to Home Screen</b>.</p>
+  <button id="save" hidden>Download · تنزيل</button>
+  <button id="install" hidden>Install Hifz · تثبيت حفظ</button>
+  <p id="install-help">On iPhone or iPad, open Hifz in Safari and choose <b>Share → Add to Home Screen</b>.<span lang="ar">على آيفون أو آيباد، افتح حفظ في سفاري واختر <b>مشاركة ← إضافة إلى الشاشة الرئيسية</b>.</span></p>
 </dialog>
 <script type="module" src="./main.js"></script>
 </html>

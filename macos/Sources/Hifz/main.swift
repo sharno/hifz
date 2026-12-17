@@ -101,8 +101,8 @@ if !hifz_run(callbacks, (1...604).contains(page) ? UInt16(page) : 1,
              (1...114).contains(surah) ? UInt8(surah) : 1, UInt16(exactly: defaults.integer(forKey: "ayah")) ?? 1) {
     #if os(macOS)
     let alert = NSAlert()
-    alert.messageText = "Hifz couldn’t open the Mushaf."
-    alert.informativeText = "Reinstall the app to restore the bundled pages."
+    alert.messageText = "Hifz couldn’t open the Mushaf. · تعذّر فتح المصحف."
+    alert.informativeText = "Reinstall Hifz to restore the pages. · أعد تثبيت حفظ لاستعادة الصفحات."
     alert.runModal()
     #endif
     exit(1)

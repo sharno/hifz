@@ -151,43 +151,60 @@ impl Reader {
         }
     }
 
-    fn status(&self) -> (String, u32) {
-        let count = self.progress.heard.len();
-        let total = self.page.selection.words.len();
-        match self.take {
-            Take::Preparing => ("Starting microphone…".into(), MUTED),
-            Take::Loading => ("Loading recitation models…".into(), MUTED),
-            Take::Listening(_, Tracking::Waiting) => ("Listening · Start reciting".into(), PINE),
-            Take::Listening(_, Tracking::Finding(_)) => ("Finding your place…".into(), MUTED),
-            Take::Finishing => ("Checking recitation…".into(), MUTED),
-            Take::Failed => ("Couldn’t complete that action. Try again.".into(), RED),
-            Take::Denied => ("Allow microphone access to recite.".into(), RED),
-            Take::Ready if self.host.microphone().is_none() => ("Manual practice".into(), MUTED),
+    fn status(&self) -> (String, String, u32) {
+        let (en, ar, ink) = match self.take {
+            Take::Preparing => ("Starting microphone…", "جارٍ تشغيل الميكروفون…", MUTED),
+            Take::Loading => ("Loading models…", "جارٍ تحميل نماذج التلاوة…", MUTED),
+            Take::Listening(_, Tracking::Waiting) => (
+                "Listening · Start reciting",
+                "أستمع إليك · ابدأ التلاوة",
+                PINE,
+            ),
+            Take::Listening(_, Tracking::Finding(_)) => {
+                ("Finding your place…", "جارٍ تحديد موضعك…", MUTED)
+            }
+            Take::Finishing => ("Checking recitation…", "جارٍ مراجعة التلاوة…", MUTED),
+            Take::Failed => ("Please try again", "تعذّر الإكمال، حاول مجددًا", RED),
+            Take::Denied => ("Allow microphone access", "اسمح باستخدام الميكروفون", RED),
+            Take::Ready if self.host.microphone().is_none() => {
+                ("Manual practice", "تدريب يدوي", MUTED)
+            }
             Take::Ready => match self.display {
-                Display::Read => ("Tap Recite to hide the words".into(), MUTED),
-                Display::Recall => ("Recite from memory or use a hint".into(), MUTED),
+                Display::Read => (
+                    "Tap Recite to hide the words",
+                    "اضغط «تسميع» لإخفاء الكلمات",
+                    MUTED,
+                ),
+                Display::Recall => (
+                    "Recite or use a hint",
+                    "سمّع من حفظك أو استخدم تلميحًا",
+                    MUTED,
+                ),
             },
             Take::Listening(_, Tracking::Following(_)) | Take::Review => {
                 if let Some((at, reason)) = self.progress.marks.values().max_by_key(|(at, _)| *at) {
-                    (
-                        format!(
-                            "{}  ·  Ayah {}, word {}",
-                            reason.replace('_', " "),
-                            at.ayah,
-                            at.word
-                        ),
+                    let (en, ar) = reason.names();
+                    return (
+                        format!("{en} · Ayah {}, word {}", at.ayah, at.word),
+                        format!("{ar} · آية {}، كلمة {}", at.ayah, at.word),
                         RED,
-                    )
-                } else {
-                    let stage = if self.take == Take::Review {
-                        "Review"
-                    } else {
-                        "Following"
-                    };
-                    (format!("{stage}  ·  {count}/{total} words"), PINE)
+                    );
                 }
+                let count = self.progress.heard.len();
+                let total = self.page.selection.words.len();
+                let (en, ar) = if self.take == Take::Review {
+                    ("Review", "مراجعة")
+                } else {
+                    ("Following", "متابعة")
+                };
+                return (
+                    format!("{en} · {count}/{total} words"),
+                    format!("{ar} · {count} من {total} كلمة"),
+                    PINE,
+                );
             }
-        }
+        };
+        (en.into(), ar.into(), ink)
     }
 }
 
@@ -196,6 +213,25 @@ fn label(value: impl Into<String>, size: f32, weight: f32, color: u32) -> El {
         .font(TextStyle::new(size, weight))
         .color(Color::srgb(color))
 }
+fn stacked(en: &str, ar: &str, size: f32, ink: u32) -> El {
+    col()
+        .center()
+        .gap(1.)
+        .child(label(en, size, 600., ink))
+        .child(label(ar, size + 1., 500., ink))
+}
+
+fn bilingual(key: &str, en: &str, ar: &str, action: impl Fn(&mut Reader) + 'static) -> El {
+    el().key(key.to_owned())
+        .role("button")
+        .label(format!("{en} · {ar}"))
+        .h(48.)
+        .center()
+        .radius(16.)
+        .child(stacked(en, ar, 13., PINE))
+        .on_press(action)
+}
+
 fn button(key: &str, title: &str, action: impl Fn(&mut Reader) + 'static) -> El {
     el().key(key.to_owned())
         .role("button")
@@ -266,24 +302,33 @@ fn paper(s: &Reader, width: f32, height: f32) -> El {
 }
 fn reader(s: &Reader, width: f32, height: f32) -> El {
     let selection = &s.page.selection;
-    let chapter = s
-        .chapter(selection.surah)
-        .map_or("Hifz", |c| c.name.as_str());
+    let chapter = s.chapter(selection.surah).map_or_else(
+        || "Hifz · حفظ".into(),
+        |c| format!("{}  ·  {}", c.name, c.arabic),
+    );
     let n = s.page.number.0;
     let busy = s.take.active();
     let title = col()
         .key("picker")
         .role("button")
-        .label("Choose surah or page")
+        .label("Choose surah or page · اختر سورة أو صفحة")
         .grow(1.)
         .center()
         .gap(4.)
         .h(56.)
         .disabled(busy)
-        .child(label(format!("{chapter}  ▾"), 19., 600., PINE))
         .child(label(
-            format!("Page {n}   ·   Ayah {}–{}", selection.first, selection.last),
-            13.,
+            format!("{chapter}  ▾"),
+            if width < 360. { 15. } else { 17. },
+            600.,
+            PINE,
+        ))
+        .child(label(
+            format!(
+                "Page {n} · صفحة   |   Ayah {}–{} · آية",
+                selection.first, selection.last
+            ),
+            12.,
             400.,
             MUTED,
         ))
@@ -293,37 +338,46 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         .center_y()
         .child(
             button("next", "‹", move |s| s.open(Page(n + 1), None))
-                .label("Next page")
+                .label("Next page · الصفحة التالية")
                 .w(48.)
                 .disabled(busy || n == 604),
         )
         .child(title)
         .child(
             button("previous", "›", move |s| s.open(Page(n - 1), None))
-                .label("Previous page")
+                .label("Previous page · الصفحة السابقة")
                 .w(48.)
                 .disabled(busy || n == 1),
         );
-    let (status, ink) = s.status();
-    let toggle = if s.display == Display::Read {
-        "Hide"
+    let (en, ar, ink) = s.status();
+    let (toggle, toggle_ar) = if s.display == Display::Read {
+        ("Hide", "إخفاء")
     } else {
-        "Show"
+        ("Show", "إظهار")
     };
-    let controls = row()
-        .w_full()
-        .center_y()
-        .gap(6.)
-        .px(4.)
-        .child(label(status, 13., 500., ink).grow(1.).shrink());
+    let controls = row().w_full().center_y().gap(6.).px(4.).child(
+        col()
+            .grow(1.)
+            .shrink()
+            .gap(1.)
+            .child(label(en, 12., 500., ink))
+            .child(label(ar, 14., 500., ink)),
+    );
     let controls = match s.take {
         Take::Listening(_, Tracking::Finding(delay) | Tracking::Following(delay)) => {
             let seconds = delay.as_secs_f32();
             let color = if seconds >= 1.0 { 0x945315 } else { MUTED };
             controls.child(
-                label(format!("{seconds:.1}s delay"), 11., 500., color)
-                    .key("delay")
-                    .label(format!("Estimated feedback delay {seconds:.1} seconds")),
+                stacked(
+                    &format!("{seconds:.1}s delay"),
+                    &format!("تأخير {seconds:.1} ث"),
+                    10.,
+                    color,
+                )
+                .key("delay")
+                .label(format!(
+                    "Estimated feedback delay {seconds:.1} seconds · تأخير {seconds:.1} ثانية"
+                )),
             )
         }
         Take::Ready
@@ -335,38 +389,38 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         | Take::Denied
         | Take::Failed => controls,
     };
-    let controls = controls.child(button("toggle", toggle, Reader::toggle).w(62.));
+    let controls = controls.child(bilingual("toggle", toggle, toggle_ar, Reader::toggle).w(62.));
     let done = s.progress.remaining(selection).is_empty();
-    let hint = |key: &str, title: &str, h| {
-        button(key, title, move |s| s.reveal(h))
+    let hint = |key: &str, title: &str, arabic: &str, h| {
+        bilingual(key, title, arabic, move |s| s.reveal(h))
             .grow(1.)
             .fill(Color::srgb(0xe5ede6))
             .disabled(done)
     };
-    let mic = match s.host.microphone() {
-        None => "Reset",
-        Some(_) if busy => "Stop",
-        Some(_) => "Recite",
+    let (mic, mic_ar) = match s.host.microphone() {
+        None => ("Reset", "إعادة"),
+        Some(_) if busy => ("Stop", "إيقاف"),
+        Some(_) => ("Recite", "تسميع"),
     };
     let actions = row()
         .w_full()
         .center_y()
         .gap(8.)
-        .child(hint("word", "Reveal word", Hint::Word))
+        .child(hint("word", "Reveal word", "كشف كلمة", Hint::Word))
         .child(
             el().key("recite")
                 .role("button")
-                .label(mic)
+                .label(format!("{mic} · {mic_ar}"))
                 .h(52.)
                 .grow(1.)
                 .radius(24.)
                 .center()
                 .fill(Color::srgb(if busy { RED } else { PINE }))
                 .disabled(s.take == Take::Finishing)
-                .child(label(mic, 16., 600., 0xffffff))
+                .child(stacked(mic, mic_ar, 14., 0xffffff))
                 .on_press(Reader::recite),
         )
-        .child(hint("line", "Reveal line", Hint::Line));
+        .child(hint("line", "Reveal line", "كشف سطر", Hint::Line));
     col()
         .w_full()
         .h_full()
@@ -389,7 +443,7 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
         Screen::Picker => picker(s, width).key("menu-screen"),
         #[cfg(target_arch = "wasm32")]
         Screen::Loading(page, _) => el().w_full().h_full().center().child(label(
-            format!("Loading page {}…", page.0),
+            format!("Loading page {}… · جارٍ تحميل الصفحة {}", page.0, page.0),
             16.,
             500.,
             PINE,
@@ -437,7 +491,7 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
     #[cfg(target_vendor = "apple")]
     rune::ensure_el_hooks();
     let state = Reader::new(host, page, verse).context("opening the Mushaf")?;
-    let mut spec = AppSpec::without_init("Hifz", (560., 780.), view);
+    let mut spec = AppSpec::without_init("Hifz · حفظ", (560., 780.), view);
     spec.on_key = Some(shortcut);
     #[cfg(target_vendor = "apple")]
     return Ok(spec.with_state(state).on_focus(|s, focused, _| {

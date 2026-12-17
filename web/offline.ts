@@ -60,30 +60,30 @@ export function offlineControls() {
     progress.hidden = true;
     switch (next.kind) {
       case "checking":
-        note.textContent = "Preparing offline access…";
+        note.textContent = "Preparing offline access… · جارٍ التجهيز…";
         break;
       case "unavailable":
-        note.textContent = "Offline storage is unavailable. Check browser storage settings and reload.";
+        note.textContent = "Check your storage settings and reload.\nتحقّق من إعدادات التخزين وأعد المحاولة.";
         break;
       case "idle":
         if (!next.remaining) {
-          note.textContent = "All 604 pages and recitation are ready offline.";
+          note.textContent = "All pages and recitation are ready offline.\nكل الصفحات والتسميع متاحة بلا إنترنت.";
           break;
         }
         save.hidden = false;
-        save.textContent = `Download · ${Math.ceil(next.remaining / 1e6)} MB`;
+        save.textContent = `Download · ${Math.ceil(next.remaining / 1e6)} MB · تنزيل`;
         note.textContent = next.message;
         break;
       case "saving":
         save.hidden = false;
-        save.textContent = "Pause download";
+        save.textContent = "Pause download · إيقاف مؤقت";
         progress.hidden = false;
-        note.textContent = "Keep Hifz open until the download finishes.";
+        note.textContent = "Keep Hifz open until the download finishes.\nاترك التطبيق مفتوحًا حتى يكتمل التنزيل.";
         break;
     }
   }
 
-  async function refresh(message = "Downloads stay on this device.") {
+  async function refresh(message = "Downloads stay on this device.\nتُحفظ التنزيلات على هذا الجهاز.") {
     if (state.kind === "saving") return;
     if (!("serviceWorker" in navigator) || !navigator.serviceWorker.controller) return;
     const snapshot = state;
@@ -119,8 +119,8 @@ export function offlineControls() {
       await Promise.all(Array.from({length: 6}, next));
     };
     const message = await result().then(
-      () => "Some files could not be saved. Check available storage and retry.",
-      () => task.signal.aborted ? "Paused. Download again to resume." : "Check your connection and retry to resume.",
+      () => "Check free space and retry.\nتحقّق من المساحة المتاحة وأعد المحاولة.",
+      () => task.signal.aborted ? "Paused. Tap Download to resume.\nتوقّف التنزيل مؤقتًا. اضغط «تنزيل» للمتابعة." : "Check your connection and retry.\nتحقّق من الاتصال وأعد المحاولة.",
     );
     task.abort();
     display({kind: "checking"});

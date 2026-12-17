@@ -4,6 +4,7 @@ import { MicrophoneError, memoryStorage, type MemorizationPassage } from "@tilaw
 import { offlineControls } from "./offline";
 
 const assets = new Map<string, Uint8Array>();
+const bundled = location.protocol === "hifz:";
 const pagePaths = (page: number) => [`pages/${page}.json`, `pages/${page}.woff2`];
 
 async function load(paths: readonly string[]) {
@@ -52,7 +53,7 @@ function recitation() {
         engine = await createTilawa({
           tier: "lite", models: "v3", telemetry: false, threads: 1, signal,
           // The service worker already persists both models. Avoid a second disk copy.
-          storage: navigator.serviceWorker?.controller ? memoryStorage() : undefined,
+          storage: bundled || navigator.serviceWorker?.controller ? memoryStorage() : undefined,
           assetBase: new URL("./", location.href).href,
           wasmPaths: new URL("./ort/", location.href).href,
         });
@@ -95,17 +96,18 @@ function recitation() {
 }
 
 async function boot() {
-  const openOffline = offlineControls();
+  const openOffline = bundled ? () => window.alert("Reinstall Hifz to restore this page. · أعد تثبيت حفظ لاستعادة الصفحة.") : offlineControls();
   const saved = lastPage();
   Object.assign(globalThis, { hifz: {
     ...recitation(),
+    bundled: () => bundled,
     open_offline: openOffline,
     asset: (path: string) => assets.get(path),
     ready: (page: number) => pagePaths(page).every(path => assets.has(path)),
     fetch_page(page: number) {
       load(pagePaths(page)).then(() => loaded(true), () => {
         loaded(false);
-        openOffline(`Page ${page} is unavailable. Connect to the internet to open it.`);
+        openOffline(`Connect to open page ${page}. · اتصل بالإنترنت لفتح الصفحة ${page}.`);
       });
     },
     bookmark(page: number, surah: number, ayah: number) {
@@ -129,5 +131,5 @@ async function boot() {
 boot().catch((error: unknown) => {
   console.error(error);
   const status = document.querySelector("main span");
-  if (status) status.textContent = "Couldn’t open Hifz. Check your connection and reload.";
+  if (status) status.textContent = "Couldn’t open Hifz. Please reload. · تعذّر فتح حفظ. أعد المحاولة.";
 });

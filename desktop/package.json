@@ -1,0 +1,10 @@
+{
+  "name": "hifz-desktop",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.1",
+    "typescript": "5.9.3"
+  }
+}

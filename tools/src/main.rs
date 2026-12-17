@@ -380,6 +380,7 @@ fn main() -> Result<()> {
         Some("host") => host(),
         Some("assets") => assets(),
         Some("web") => web::build(),
+        Some("desktop") => web::desktop(),
         Some("macos") => apple::macos(apple::Mac::Host),
         Some("universal") => apple::macos(apple::Mac::Universal),
         Some("ios") => apple::ios(apple::Ios::Device),
@@ -390,7 +391,9 @@ fn main() -> Result<()> {
             Ok(())
         }
         _ => {
-            bail!("usage: cargo run -p xtask -- assets|host|clip|web|macos|universal|ios|simulator")
+            bail!(
+                "usage: cargo run -p xtask -- assets|host|clip|web|desktop|macos|universal|ios|simulator"
+            )
         }
     }
 }

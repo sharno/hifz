@@ -12,6 +12,6 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Hifz listens to your recitation to reveal words and flag possible mistakes. Audio stays on your Mac.</string>
+    <string>Hifz checks your recitation on this Mac. يستمع حفظ إلى تلاوتك ويراجعها على جهازك.</string>
 </dict>
 </plist>

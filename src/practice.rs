@@ -68,6 +68,67 @@ pub enum Check {
     Clear,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mistake {
+    WrongWord,
+    OmittedWord,
+    AddedWord,
+    SkippedPassage,
+    ShortVowel,
+    LongVowel,
+    VowelLength,
+    ConsonantHHa,
+    ConsonantAinHamza,
+    ConsonantSadSin,
+    ConsonantDadDal,
+    ConsonantTaTa,
+    ConsonantQafKaf,
+    ConsonantDhalZay,
+    ConsonantThaSin,
+    ConsonantZhaDhal,
+    ConsonantKhaHa,
+    ConsonantShinSin,
+    MissingShadda,
+    MaddNatural,
+    Tafkheem,
+    Ghunna,
+    Qalqalah,
+    #[serde(other)]
+    Other,
+}
+
+impl Mistake {
+    pub fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::WrongWord => ("Wrong word", "كلمة خاطئة"),
+            Self::OmittedWord => ("Omitted word", "كلمة ناقصة"),
+            Self::AddedWord => ("Added word", "كلمة زائدة"),
+            Self::SkippedPassage => ("Skipped passage", "مقطع متروك"),
+            Self::ShortVowel => ("Short vowel", "حركة قصيرة"),
+            Self::LongVowel => ("Long vowel", "حرف مد"),
+            Self::VowelLength => ("Vowel length", "طول الحركة"),
+            Self::ConsonantHHa => ("h / ha", "الهاء والحاء"),
+            Self::ConsonantAinHamza => ("ain / hamza", "العين والهمزة"),
+            Self::ConsonantSadSin => ("sad / sin", "الصاد والسين"),
+            Self::ConsonantDadDal => ("dad / dal", "الضاد والدال"),
+            Self::ConsonantTaTa => ("ta / ta", "الطاء والتاء"),
+            Self::ConsonantQafKaf => ("qaf / kaf", "القاف والكاف"),
+            Self::ConsonantDhalZay => ("dhal / zay", "الذال والزاي"),
+            Self::ConsonantThaSin => ("tha / sin", "الثاء والسين"),
+            Self::ConsonantZhaDhal => ("zha / dhal", "الظاء والذال"),
+            Self::ConsonantKhaHa => ("kha / ha", "الخاء والحاء"),
+            Self::ConsonantShinSin => ("shin / sin", "الشين والسين"),
+            Self::MissingShadda => ("Missing shadda", "شدّة ناقصة"),
+            Self::MaddNatural => ("Madd natural", "المد الطبيعي"),
+            Self::Tafkheem => ("Tafkheem", "التفخيم"),
+            Self::Ghunna => ("Ghunna", "الغنّة"),
+            Self::Qalqalah => ("Qalqalah", "القلقلة"),
+            Self::Other => ("Check word", "راجع الكلمة"),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Event {
@@ -90,7 +151,7 @@ pub enum Event {
         state: Check,
         location: Location,
         #[serde(rename = "errorClass")]
-        reason: String,
+        reason: Mistake,
         #[serde(default)]
         due: bool,
     },
@@ -135,7 +196,7 @@ impl Selection {
 pub struct Progress {
     pub heard: BTreeSet<Location>,
     pub hints: BTreeSet<Location>,
-    pub marks: BTreeMap<String, (Location, String)>,
+    pub marks: BTreeMap<String, (Location, Mistake)>,
 }
 
 impl Progress {

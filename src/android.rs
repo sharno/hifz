@@ -120,7 +120,7 @@ fn start() {
                 (400., 800.),
                 |message: &String, _| rune::text(message.clone()),
             ))
-            .with_state(format!("{e:#}"))
+            .with_state(format!("Couldn’t open Hifz · تعذّر فتح حفظ\n{e:#}"))
             .run(),
         }
     }

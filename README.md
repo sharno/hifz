@@ -31,6 +31,12 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 cargo run --locked -p xtask -- web
 ```
 
+## Windows and Linux
+
+Extract the entire archive, then open `Hifz.exe` on Windows or run `./Hifz` on Linux. Keep the resources directory next to the executable. Both x64 packages include Chromium, the Rune WebAssembly reader, all pages and the Tilawa models. They work offline and keep your bookmark locally. The Linux build needs a graphical session and Chromium sandbox support.
+
+To build both archives on Linux or macOS, install the web prerequisites above, Node.js 24, tar and zip. Run `TAG=v0.2.2 cargo run --locked -p xtask -- desktop`. The release workflow launches both packages with a simulated microphone.
+
 ## iOS
 
 The Swift host targets iPhone and iPad on iOS 16 or later. Use Xcode with the iOS SDK on a Mac. The device package at `build/Hifz-iOS-unsigned.ipa` requires signing and provisioning before installation. The simulator build is at `build/simulator/Hifz.app` for Apple Silicon.
@@ -92,13 +98,13 @@ Rust tests check the controls, hint and correction logic, all 77,433 words, glyp
 
 ## Releases
 
-Publish a GitHub release or prerelease from a version tag such as `v1.2.0`. The [release workflow](.github/workflows/release.yml) tests the app, signs the APKs on a separate runner and attaches the builds and `SHA256SUMS`. Manual runs produce downloadable workflow artifacts without changing releases.
+Publish a GitHub release or prerelease from a version tag such as `v1.2.0`. The [release workflow](.github/workflows/release.yml) tests the app, signs the APK on a separate runner and attaches the builds and `SHA256SUMS`. Manual runs produce downloadable workflow artifacts without changing releases.
 
 | File | Platform |
 | --- | --- |
 | `Hifz.apk` | Android ARM64, recommended for most phones |
-| `Hifz-armeabi-v7a.apk` | Android 32-bit ARM |
-| `Hifz-x86_64.apk` | Android x86-64 |
+| `Hifz-Windows-x64.zip` | Windows x64, unsigned |
+| `Hifz-Linux-x64.tar.gz` | Linux x64 |
 | `Hifz-macOS.zip` | Apple Silicon and Intel, ad hoc signed, no notarization |
 | `Hifz-iOS-unsigned.ipa` | iPhone and iPad, requires your signing identity |
 | `Hifz-iOS-simulator.zip` | iOS Simulator on Apple Silicon |
