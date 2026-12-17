@@ -95,6 +95,7 @@ Publish a GitHub release or prerelease from a version tag such as `v1.2.0`. The 
 | `Hifz-x86_64.apk` | Android x86-64 |
 | `Hifz-macOS.zip` | Apple Silicon and Intel, ad hoc signed, no notarization |
 | `Hifz-iOS-unsigned.ipa` | iPhone and iPad, requires your signing identity |
+| `Hifz-iOS-simulator.zip` | iOS Simulator on Apple Silicon |
 
 The Android version name comes from the tag with a leading `v` removed. The version code is the workflow run number plus one, reserving 1 for the original build. Keep the same workflow and signing key for updates.
 

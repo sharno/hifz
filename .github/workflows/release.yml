@@ -79,6 +79,7 @@ jobs:
         include:
           - {platform: universal, target: x86_64-apple-darwin, archive: Hifz-macOS.zip}
           - {platform: ios, target: aarch64-apple-ios, archive: Hifz-iOS-unsigned.ipa}
+          - {platform: simulator, target: aarch64-apple-ios-sim, archive: Hifz-iOS-simulator.zip}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,6 +104,22 @@ jobs:
           unzip -tq build/Hifz-iOS-unsigned.ipa
           lipo build/Payload/Hifz.app/Hifz -verify_arch arm64
           test -f build/Payload/Hifz.app/Tilawa_Tilawa.bundle/tilawa-embedded.js
+      - name: Launch on an iPhone simulator and archive the app
+        if: matrix.platform == 'simulator'
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er 'first(.devices[][] | select(.name | startswith("iPhone")) | .udid)')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" build/simulator/Hifz.app
+          xcrun simctl launch "$device" com.sharno.hifz
+          ditto -c -k --keepParent build/simulator/Hifz.app build/Hifz-iOS-simulator.zip
+          xcrun simctl io "$device" screenshot build/iphone.png
+          xcrun simctl spawn "$device" launchctl list | awk '/^[0-9]+[[:space:]].*com\.sharno\.hifz/ {found=1} END {exit !found}'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.platform == 'simulator'
+        with:
+          name: iphone-preview
+          path: build/iphone.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.platform }}
@@ -152,13 +169,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{android,universal,ios}'
+          pattern: '{android,universal,ios,simulator}'
           merge-multiple: true
       - name: Attach all builds to the published release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          files=(Hifz.apk Hifz-armeabi-v7a.apk Hifz-x86_64.apk Hifz-macOS.zip Hifz-iOS-unsigned.ipa)
+          files=(Hifz.apk Hifz-armeabi-v7a.apk Hifz-x86_64.apk Hifz-macOS.zip Hifz-iOS-unsigned.ipa Hifz-iOS-simulator.zip)
           sha256sum "${files[@]}" > SHA256SUMS
           gh release upload "$TAG" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

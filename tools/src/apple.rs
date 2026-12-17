@@ -202,8 +202,11 @@ pub fn ios(platform: Ios) -> Result<()> {
     super::assets()?;
     let libs = library(Some(rust))?;
     run(
-        "swift",
+        "xcrun",
         &[
+            "--sdk",
+            sdk,
+            "swift",
             "build",
             "--package-path",
             "macos",

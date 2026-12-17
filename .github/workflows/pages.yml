@@ -3,6 +3,13 @@ name: Publish Hifz on GitHub Pages
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'macos/Sources/**'
+      - 'macos/Package.*'
+      - 'ios/**'
+      - 'tools/src/apple.rs'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 permissions:

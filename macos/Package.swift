@@ -16,9 +16,14 @@ let package = Package(
             dependencies: ["HifzCore", "HifzAudio", .product(name: "Tilawa", package: "tilawa")],
             linkerSettings: [
                 .linkedLibrary("hifz_macos"), .linkedLibrary("iconv"),
-                .linkedFramework("AppKit", .when(platforms: [.macOS])), .linkedFramework("Carbon", .when(platforms: [.macOS])), .linkedFramework("UIKit", .when(platforms: [.iOS])), .linkedFramework("Metal"),
-                .linkedFramework("QuartzCore"), .linkedFramework("Network"), .linkedFramework("IOKit", .when(platforms: [.macOS])),
-                .linkedFramework("UniformTypeIdentifiers"), .linkedFramework("ApplicationServices", .when(platforms: [.macOS])),
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("Carbon", .when(platforms: [.macOS])),
+                .linkedFramework("IOKit", .when(platforms: [.macOS])),
+                .linkedFramework("ApplicationServices", .when(platforms: [.macOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS])),
+                .linkedFramework("PhotosUI", .when(platforms: [.iOS])),
+                .linkedFramework("Metal"), .linkedFramework("QuartzCore"),
+                .linkedFramework("Network"), .linkedFramework("UniformTypeIdentifiers"),
                 .linkedFramework("CoreVideo"), .linkedFramework("CoreText"), .linkedFramework("ImageIO")
             ]
         ),
