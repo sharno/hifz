@@ -27,7 +27,7 @@ jobs:
         if: matrix.os == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers xvfb xauth desktop-file-utils
+          sudo apt-get install -y libasound2-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers xvfb xauth desktop-file-utils pulseaudio libasound2-plugins
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: rust
         with:
@@ -44,6 +44,13 @@ jobs:
         with:
           path: target/release
           key: ${{ steps.rust.outputs.cache-primary-key }}
+      - name: Exercise native capture with a virtual microphone
+        if: matrix.os == 'linux'
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=hifz
+          printf 'pcm.!default { type pulse device "hifz.monitor" }\n' > "$HOME/.asoundrc"
+          PULSE_SOURCE=hifz.monitor cargo test --release --locked -p hifz-desktop virtual_microphone -- --ignored
       - name: Build and test Linux AppImage
         if: matrix.os == 'linux'
         run: |

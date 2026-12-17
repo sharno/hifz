@@ -56,6 +56,21 @@ fn listen(
     if !matches!(request.stop.try_recv(), Err(TryRecvError::Empty)) {
         return Ok(());
     }
+    let (stream, rate, blocks, errors) = microphone()?;
+    stream.play()?;
+    deliver(Event::Listening);
+    engine.recite(
+        request.passage,
+        audio(stream, &request.stop, blocks, errors),
+        rate,
+        deliver,
+    )
+}
+
+type Samples = Receiver<Vec<f32>>;
+type Failures = Receiver<anyhow::Error>;
+
+fn microphone() -> Result<(Stream, u32, Samples, Failures)> {
     let device = cpal::default_host()
         .default_input_device()
         .context("No microphone")?;
@@ -70,19 +85,28 @@ fn listen(
         SampleFormat::U16 => capture::<u16>(&device, config.into(), samples, failure),
         other => bail!("Unsupported microphone format {other}"),
     }?;
-    stream.play()?;
-    deliver(Event::Listening);
-    let audio = std::iter::from_fn(move || {
-        // Stop has priority over queued audio. Dropping the iterator closes
-        // capture before Tilawa drains the final word.
-        let _stream = &stream;
-        select_biased! {
-            recv(request.stop) -> _ => None,
-            recv(errors) -> error => Some(Err(error.unwrap_or_else(|_| anyhow::anyhow!("Microphone disconnected")))),
-            recv(blocks) -> samples => Some(samples.context("Microphone disconnected")),
+    Ok((stream, rate, blocks, errors))
+}
+
+// Drop capture as soon as Stop arrives, but finish processing the last
+// few blocks already recorded so the final word isn't cut off on slow PCs.
+fn audio(
+    stream: impl Sized,
+    stop: &Receiver<()>,
+    blocks: Samples,
+    errors: Failures,
+) -> impl Iterator<Item = Result<Vec<f32>>> {
+    let mut capture = Some(stream);
+    std::iter::from_fn(move || {
+        if capture.is_some() {
+            select_biased! {
+                recv(errors) -> error => return Some(Err(error.unwrap_or_else(|_| anyhow::anyhow!("Microphone disconnected")))),
+                recv(stop) -> _ => drop(capture.take()),
+                recv(blocks) -> samples => return Some(samples.context("Microphone disconnected")),
+            }
         }
-    });
-    engine.recite(request.passage, audio, rate, deliver)
+        blocks.try_recv().ok().map(Ok)
+    })
 }
 
 fn mono<T: SizedSample>(frames: &[T], channels: usize) -> Vec<f32>
@@ -129,6 +153,36 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_closes_capture_and_drains_the_recorded_tail() -> Result<()> {
+        let (cancel, stop) = bounded(1);
+        let (samples, blocks) = bounded(2);
+        let (failure, errors) = bounded(1);
+        samples.send(vec![0.25])?;
+        samples.send(vec![0.75])?;
+        drop(cancel);
+        let mut audio = audio((samples, failure), &stop, blocks, errors);
+        assert_eq!(audio.next().transpose()?, Some(vec![0.25]));
+        assert_eq!(audio.next().transpose()?, Some(vec![0.75]));
+        assert!(audio.next().is_none());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires the CI virtual microphone"]
+    fn virtual_microphone() -> Result<()> {
+        anyhow::ensure!(std::env::var("PULSE_SOURCE")? == "hifz.monitor");
+        let (stream, rate, blocks, errors) = microphone()?;
+        let (_cancel, stop) = bounded(1);
+        stream.play()?;
+        let data = audio(stream, &stop, blocks, errors)
+            .next()
+            .context("No capture")??;
+        anyhow::ensure!(rate > 0 && !data.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn downmixes_and_normalizes_microphone_frames() {

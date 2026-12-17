@@ -3,15 +3,14 @@
 mod audio;
 mod engine;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use book::{Page, Surah, Verse};
 use crossbeam_channel::{Sender, bounded, unbounded};
 use hifz::{Host, Microphone, practice::Selection, ui};
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
     env, fs,
     path::{Path, PathBuf},
-    rc::Rc,
     thread,
 };
 
@@ -19,7 +18,7 @@ struct Desktop {
     root: PathBuf,
     bookmark: PathBuf,
     requests: Sender<audio::Request>,
-    stop: RefCell<Option<Sender<()>>>,
+    stop: Cell<Option<Sender<()>>>,
 }
 
 impl Host for Desktop {
@@ -45,7 +44,7 @@ impl Microphone for Desktop {
             last: selection.last,
         };
         self.requests.send(audio::Request { passage, stop })?;
-        self.stop.replace(Some(cancel));
+        self.stop.set(Some(cancel));
         Ok(())
     }
     fn stop(&self) -> Result<()> {
@@ -88,7 +87,7 @@ fn main() -> Result<()> {
         root: root.clone(),
         bookmark,
         requests,
-        stop: RefCell::default(),
+        stop: Cell::default(),
     };
     let app = ui::app(Box::new(host), page, verse)?;
     let handle = app.handle();
@@ -96,18 +95,13 @@ fn main() -> Result<()> {
         .name("tilawa".into())
         .stack_size(8 * 1024 * 1024);
     if let Some(clip) = check {
-        let check = thread.spawn(move || engine::verify(&root, Path::new(&clip)))?;
-        let drawn = Rc::new(Cell::new(false));
-        let flag = drawn.clone();
-        app.on_frame_drawn(move |_| {
-            flag.set(true);
-            handle.quit();
-        })
-        .run();
-        check
+        // Rune's window close can exit the process immediately. Finish both
+        // recognition checks before letting the first frame request a quit.
+        thread
+            .spawn(move || engine::verify(&root, Path::new(&clip)))?
             .join()
             .map_err(|_| anyhow::anyhow!("Recognition worker crashed"))??;
-        ensure!(drawn.get(), "Rune did not draw a frame");
+        app.on_frame_drawn(move |_| handle.quit()).run();
         return Ok(());
     }
     thread.spawn(move || {
@@ -131,7 +125,7 @@ mod tests {
             root: directory.path().to_owned(),
             bookmark: bookmark.clone(),
             requests,
-            stop: RefCell::default(),
+            stop: Cell::default(),
         };
         let expected = (
             Page(22),
