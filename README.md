@@ -2,6 +2,8 @@
 
 An offline Android app for memorizing the Quran from the 604-page Madina Mushaf (Uthmani script, Hafs).
 
+Download the APK from [GitHub Releases](https://github.com/sharno/hifz/releases). If you installed the original v0.1.0 debug build, uninstall it once before switching to the release signing key. This clears your bookmark.
+
 ## Practice
 
 1. Tap the surah name to search in Arabic or English, enter a surah number, or jump to a page. Swipe right to advance a page. Hifz remembers the page and selected surah.
@@ -33,8 +35,16 @@ nix develop -c ./gradlew connectedDebugAndroidTest
 
 The second command needs a connected device or emulator. It checks the pages, glyphs, surah openings, both ONNX sessions and recognition of a Yā-Sīn clip with and without ayah 3. The test recording is packaged only in the test APK.
 
+## Releases
+
+Publish a GitHub release or prerelease from a tag that includes the [release workflow](.github/workflows/release.yml). GitHub Actions runs the release unit tests and lint, builds for ARM64, signs the APK on a separate runner and attaches `Hifz.apk` to that release. A manual run verifies the build and signing without changing releases.
+
+The Android version name comes from the tag with a leading `v` removed. The version code is the workflow run number plus one, reserving 1 for the original build. Keep the same workflow and signing key for updates.
+
+The repository secrets `HIFZ_KEYSTORE` and `HIFZ_STORE_PASSWORD` hold the base64-encoded PKCS12 keystore (alias `hifz`) and its password. Keep a separate backup of both.
+
 ## Sources
 
 - [Tilawa for Android](https://github.com/yazinsai/tilawa/tree/main/packages/tilawa-android) 2.5.1 pairs the v3 Lite listener with the v5 word verifier. Pronunciation mode is enabled. ONNX Runtime is pinned to 1.24.3 because 1.32 crashed during model loading on the ARM64 API 35 emulator.
 - [Madina QPC V2 layout and fonts](https://github.com/zonetecde/mushaf-layout/tree/d826d1b6640483ae02707a050774e6b0665ffce2) provide the printed lines and calligraphy. Chapter names come from [Quran Foundation](https://api.quran.com/api/v4/chapters). The build aligns all 6,236 ayahs with the Tilawa reference derived from [Tanzil](https://tanzil.net).
-- [Notices](src/main/assets/notices) include credits and third-party terms. This is a personal build. Check the original font and data redistribution terms before publishing.
+- [Notices](src/main/assets/notices) include credits and third-party terms. The original font and data licenses apply to these assets.

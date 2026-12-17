@@ -18,8 +18,8 @@ android {
         applicationId = "com.sharno.hifz"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("hifzVersionCode").getOrElse("1").toInt()
+        versionName = providers.gradleProperty("hifzVersionName").getOrElse("0.1.0")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a")
     }

@@ -1,0 +1,71 @@
+name: Release APK
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install WOFF2 tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y woff2
+      - name: Test and build the ARM64 release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=${TAG:-ci.$GITHUB_RUN_NUMBER}
+          ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease \
+            -PhifzVersionName="${version#v}" -PhifzVersionCode="$((GITHUB_RUN_NUMBER + 1))"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apk
+          path: build/outputs/apk/release/Hifz-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # Keep signing credentials and release write access off the Gradle runner.
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+      - name: Sign and verify
+        env:
+          KEYSTORE: ${{ secrets.HIFZ_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.HIFZ_STORE_PASSWORD }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/hifz.p12"
+          trap 'rm -- "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-key-alias hifz --ks-pass env:STORE_PASSWORD \
+            --out Hifz.apk Hifz-release-unsigned.apk
+          "$signer" verify --print-certs Hifz.apk
+      - name: Attach Hifz.apk to the published release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" Hifz.apk --repo "$GITHUB_REPOSITORY" --clobber
