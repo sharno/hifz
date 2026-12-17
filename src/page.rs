@@ -151,7 +151,7 @@ impl Style {
             () if progress.mistaken(*at) => Self::Mistake,
             () if progress.hints.contains(at) => Self::Hint,
             () if progress.heard.contains(at) => Self::Heard,
-            () => match (display, at.surah == sel.surah) {
+            () => match (display, at.surah == sel.surah && at.ayah >= sel.first) {
                 (Display::Read, true) => Self::Plain,
                 (Display::Read, false) => Self::Outside,
                 (Display::Recall, true) => Self::Hidden,
@@ -203,7 +203,7 @@ impl Sheet {
     pub fn load(
         host: &dyn Host,
         number: Page,
-        preferred: Option<Surah>,
+        preferred: Option<book::Verse>,
         display: Display,
     ) -> Result<Self> {
         ensure!((1..=604).contains(&number.0), "unknown page");

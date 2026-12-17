@@ -1,19 +1,39 @@
 # Hifz
 
-Hifz is an offline Android and macOS app for memorizing the Quran from the 604-page Madina Mushaf (Uthmani script, Hafs).
+[Open Hifz in your browser](https://sharno.github.io/hifz/) or get a native build from [GitHub Releases](https://github.com/sharno/hifz/releases). Practice Quran memorization from the 604-page Madina Mushaf (Uthmani script, Hafs).
 
-The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. The Android and macOS hosts connect Rune to the microphone, Tilawa SDK, assets and bookmark storage. The Rust `xtask` tool prepares the assets and packages the app.
+The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. Android, Swift and browser hosts connect Rune to the microphone, Tilawa SDK, assets and bookmark storage. The native apps bundle the pages and models for offline use. The browser downloads pages on demand and fetches the models when you first recite. Audio stays on your device.
 
-Download the APK from [GitHub Releases](https://github.com/sharno/hifz/releases). If you installed the original v0.1.0 debug build, uninstall it once before switching to the release signing key. This clears your bookmark.
+If you installed the original v0.1.0 Android debug build, uninstall it once before switching to the release signing key. This clears your bookmark.
 
 ## Practice
 
-1. Tap the surah name to search in Arabic or English, enter a surah number, or jump to a page. Swipe right to advance a page. Hifz remembers the page and selected surah.
+1. Choose **Surahs**, **Juz** or **Rubʿ**, or tap **Continue** to return to your saved ayah. Surahs spanning several juz appear at the start of each part. Use the bottom field to search names, Arabic opening words, section numbers or pages. Tap the reader title to return to the list. Swipe right to advance a page.
 2. Tap **Recite** to hide the text and start listening. Practice the displayed ayahs of the selected surah. On shared pages, tap another surah to switch before starting.
 3. Recognized words appear in green. Red marks show possible errors. Check the ayah and word number below the page. **Reveal word** and **Reveal line** show hints in gold. Use **Show** or **Hide** to toggle the full text.
 4. Tap **Stop** to finish checking. Tap **Recite** for a new attempt. To continue, move to the next page or select the next surah.
 
 Recognition is fallible. A word without a warning can still be incorrect. Hifz saves only the bookmark. The microphone stops when the app goes into the background.
+
+## Web
+
+With Rust, Bun and wasm-bindgen on your PATH, run the following from the repository root. Serve `build/site` over HTTPS or localhost for microphone access. The [Pages workflow](.github/workflows/pages.yml) deploys from main.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo run --locked -p xtask -- web
+```
+
+## iOS
+
+The Swift host targets iPhone and iPad on iOS 16 or later. Use Xcode with the iOS SDK on a Mac. The device package at `build/Hifz-iOS-unsigned.ipa` requires signing and provisioning before installation. The simulator build is at `build/simulator/Hifz.app` for Apple Silicon.
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cargo run --locked -p xtask -- ios
+cargo run --locked -p xtask -- simulator
+```
 
 ## macOS
 
@@ -66,13 +86,23 @@ Rust tests check the controls, hint and correction logic, all 77,433 words, glyp
 
 ## Releases
 
-Publish a GitHub release or prerelease from a tag that includes the [release workflow](.github/workflows/release.yml). GitHub Actions runs the Rust tests and lint, builds for ARM64, signs the APK on a separate runner and attaches `Hifz.apk` to that release. A manual run verifies the build and signing without changing releases.
+Publish a GitHub release or prerelease from a version tag such as `v1.2.0`. The [release workflow](.github/workflows/release.yml) tests the app, signs the APKs on a separate runner and attaches the builds and `SHA256SUMS`. Manual runs produce downloadable workflow artifacts without changing releases.
+
+| File | Platform |
+| --- | --- |
+| `Hifz.apk` | Android ARM64, recommended for most phones |
+| `Hifz-armeabi-v7a.apk` | Android 32-bit ARM |
+| `Hifz-x86_64.apk` | Android x86-64 |
+| `Hifz-macOS.zip` | Apple Silicon and Intel, ad hoc signed, no notarization |
+| `Hifz-iOS-unsigned.ipa` | iPhone and iPad, requires your signing identity |
 
 The Android version name comes from the tag with a leading `v` removed. The version code is the workflow run number plus one, reserving 1 for the original build. Keep the same workflow and signing key for updates.
 
 The repository secrets `HIFZ_KEYSTORE` and `HIFZ_STORE_PASSWORD` hold the base64-encoded PKCS12 keystore (alias `hifz`) and its password. Keep a separate backup of both.
 
 ## Sources
+
+- [Tanzil Quran Metadata](https://tanzil.net/docs/Quran_Metadata) supplies the 30 juz and 240 rubʿ boundaries. The offline index uses the opening words from the same reference as the verifier.
 
 - [Tilawa for Android](https://github.com/yazinsai/tilawa/tree/main/packages/tilawa-android) 2.5.1 pairs the v3 Lite listener with the v5 word verifier. Pronunciation mode is enabled. ONNX Runtime is pinned to 1.24.3 because 1.32 crashed during model loading on the ARM64 API 35 emulator.
 - [Madina QPC V2 layout and fonts](https://github.com/zonetecde/mushaf-layout/tree/d826d1b6640483ae02707a050774e6b0665ffce2) provide the printed lines and calligraphy. Chapter names come from [Quran Foundation](https://api.quran.com/api/v4/chapters). The build aligns all 6,236 ayahs with the Tilawa reference derived from [Tanzil](https://tanzil.net).

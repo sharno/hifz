@@ -1,6 +1,7 @@
 mod apple;
+mod web;
 use anyhow::{Context, Result, bail, ensure};
-use book::{Chapter, Line, Location, Page, Surah, Token};
+use book::{Chapter, Juz, Line, Location, Page, Rub, Section, Surah, Token, Verse};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -78,6 +79,8 @@ struct Alignment<'a> {
     index: usize,
     titles: BTreeMap<Surah, String>,
     chapters: Vec<Chapter>,
+    quarters: Vec<Verse>,
+    sections: Vec<Section>,
     names: std::str::Lines<'a>,
 }
 
@@ -109,6 +112,24 @@ impl Alignment<'_> {
             "Misaligned ayah at {loc}"
         );
         // A heading sometimes ends the previous page. Index the first spoken word.
+        if self.index == 0 {
+            let start = Verse {
+                surah: ayah.s,
+                ayah: ayah.a,
+            };
+            let before = self.quarters.partition_point(|v| *v < start);
+            let quarter = self.quarters.get(before) == Some(&start);
+            if quarter || start.ayah == 1 {
+                let count = u8::try_from(before + usize::from(quarter))?;
+                self.sections.push(Section {
+                    start,
+                    page,
+                    juz: Juz((count - 1) / 8 + 1),
+                    rub: quarter.then_some(Rub(count)),
+                    opening: ayah.w.iter().take(4).cloned().collect::<Vec<_>>().join(" "),
+                });
+            }
+        }
         if ayah.a == 1 && self.index == 0 {
             self.chapters.push(Chapter {
                 number: ayah.s,
@@ -171,6 +192,10 @@ impl Alignment<'_> {
 }
 
 fn assets() -> Result<()> {
+    prepare_assets(None)
+}
+
+fn prepare_assets(site: Option<&Path>) -> Result<()> {
     let output = Path::new(OUTPUT);
     fs::create_dir_all(output.join("pages"))?;
     let zip = download(
@@ -207,7 +232,13 @@ fn assets() -> Result<()> {
             .join("offline")
             .join(path.trim_start_matches("models/").replace("/1/", "@1/"));
         fs::create_dir_all(target.parent().context("asset path")?)?;
-        fs::copy(download(name, &format!("{BASE}/{path}"), digest)?, target)?;
+        let source = download(name, &format!("{BASE}/{path}"), digest)?;
+        fs::copy(&source, target)?;
+        if let Some(site) = site {
+            let file = site.join(path);
+            fs::create_dir_all(file.parent().context("model path")?)?;
+            fs::copy(source, file)?;
+        }
     }
     fs::write(output.join("titles.ttf"), read("fonts/Surahs.ttf")?)?;
     fs::write(output.join("basmala.ttf"), read("fonts/QPC2/QPC2BSML.ttf")?)?;
@@ -216,11 +247,26 @@ fn assets() -> Result<()> {
     )?)?;
     ensure!(reference.ayahs.len() == 6236, "Incomplete reference");
     let names = fs::read_to_string("src/main/assets/names.txt")?;
+    // One row per juz, eight rub' al-hizb starts each, from Tanzil metadata.
+    let divisions: [[Verse; 8]; 30] =
+        serde_json::from_str(include_str!("../../book/quarters.json"))?;
+    let quarters: Vec<_> = divisions.into_iter().flatten().collect();
+    ensure!(
+        quarters.first()
+            == Some(&Verse {
+                surah: Surah(1),
+                ayah: 1
+            })
+            && quarters.is_sorted_by(|a, b| a < b),
+        "Invalid rub' boundaries"
+    );
     let mut alignment = Alignment {
         remaining: &reference.ayahs,
         index: 0,
         titles: BTreeMap::new(),
         chapters: Vec::new(),
+        sections: Vec::new(),
+        quarters,
         names: names.lines(),
     };
     for n in 1..=604 {
@@ -246,6 +292,14 @@ fn assets() -> Result<()> {
             && alignment.names.next().is_none(),
         "Incomplete Mushaf"
     );
+    ensure!(
+        alignment.sections.iter().filter_map(|s| s.rub).count() == 240,
+        "Missing rub' opening"
+    );
+    fs::write(
+        output.join("sections.json"),
+        serde_json::to_vec(&alignment.sections)?,
+    )?;
     fs::write(
         output.join("chapters.json"),
         serde_json::to_vec(&alignment.chapters)?,
@@ -253,7 +307,7 @@ fn assets() -> Result<()> {
     Ok(())
 }
 
-fn host() -> Result<()> {
+fn rune_path() -> Result<PathBuf> {
     #[derive(Deserialize)]
     struct Metadata {
         packages: Vec<Package>,
@@ -285,9 +339,15 @@ fn host() -> Result<()> {
         .into_iter()
         .find(|p| p.name == "rune")
         .context("Rune dependency")?;
-    let src = package
+    Ok(package
         .manifest_path
-        .with_file_name("android/src/main/java/dev/rune");
+        .parent()
+        .context("Rune path")?
+        .to_owned())
+}
+
+fn host() -> Result<()> {
+    let src = rune_path()?.join("android/src/main/java/dev/rune");
     let dest = Path::new("build/generated/rune/dev/rune");
     fs::create_dir_all(dest)?;
     for entry in fs::read_dir(src)? {
@@ -311,6 +371,7 @@ fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
         Some("host") => host(),
         Some("assets") => assets(),
+        Some("web") => web::build(),
         Some("macos") => apple::macos(apple::Mac::Host),
         Some("universal") => apple::macos(apple::Mac::Universal),
         Some("ios") => apple::ios(apple::Ios::Device),
@@ -320,6 +381,8 @@ fn main() -> Result<()> {
             fs::copy(clip()?, "build/generated/clip/yasin.wav")?;
             Ok(())
         }
-        _ => bail!("usage: cargo run -p xtask -- assets|host|clip|macos|universal|ios|simulator"),
+        _ => {
+            bail!("usage: cargo run -p xtask -- assets|host|clip|web|macos|universal|ios|simulator")
+        }
     }
 }

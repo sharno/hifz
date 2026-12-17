@@ -2,12 +2,12 @@ mod page;
 pub mod practice;
 pub mod ui;
 use anyhow::Result;
-use book::{Page, Surah};
+use book::{Page, Surah, Verse};
 use practice::Selection;
 
 pub trait Host {
     fn read(&self, path: &str) -> Result<Vec<u8>>;
-    fn save(&self, page: Page, surah: Surah) -> Result<()>;
+    fn save(&self, page: Page, verse: Verse) -> Result<()>;
     fn microphone(&self) -> Option<&dyn Microphone>;
 }
 
@@ -25,7 +25,7 @@ impl Host for Local {
             std::path::Path::new("build/generated/book").join(path),
         )?)
     }
-    fn save(&self, _: Page, _: Surah) -> Result<()> {
+    fn save(&self, _: Page, _: Verse) -> Result<()> {
         Ok(())
     }
     fn microphone(&self) -> Option<&dyn Microphone> {
@@ -35,17 +35,60 @@ impl Host for Local {
 
 #[cfg(not(target_os = "android"))]
 pub fn preview() -> Result<()> {
-    ui::app(Box::new(Local), Page(1), Surah(1))?.run();
+    ui::app(Box::new(Local), Page(1), Verse::first(Surah(1)))?.run();
     Ok(())
 }
 
 #[cfg(target_os = "android")]
 mod android;
 
+#[cfg(target_arch = "wasm32")]
+mod web;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use anyhow::Context;
+    #[test]
+    fn every_menu_opening_matches_the_printed_page() -> Result<()> {
+        use book::{Line, Section, Token};
+        let sections: Vec<Section> = serde_json::from_slice(&Local.read("sections.json")?)?;
+        assert_eq!(sections.iter().filter(|s| s.starts_juz()).count(), 30);
+        assert_eq!(sections.iter().filter(|s| s.start.ayah == 1).count(), 114);
+        assert!(
+            sections
+                .iter()
+                .filter_map(|s| s.rub.map(|r| r.0))
+                .eq(1..=240)
+        );
+        for section in sections {
+            let lines: Vec<Line> =
+                serde_json::from_slice(&Local.read(&format!("pages/{}.json", section.page.0))?)?;
+            let words = lines
+                .into_iter()
+                .flat_map(|line| match line {
+                    Line::Text(tokens) => tokens,
+                    Line::Heading(_) | Line::Basmala(_) => Vec::new(),
+                })
+                .filter_map(|token| match token {
+                    Token::Word { at, text, .. }
+                        if at.surah == section.start.surah && at.ayah == section.start.ayah =>
+                    {
+                        Some((at.word, text))
+                    }
+                    Token::Word { .. } | Token::Marker(_) => None,
+                })
+                .take(4)
+                .collect::<Vec<_>>();
+            assert_eq!(words.first().map(|w| w.0), Some(1), "{:?}", section.start);
+            assert!(
+                section
+                    .opening
+                    .starts_with(&words.into_iter().map(|w| w.1).collect::<Vec<_>>().join(" "))
+            );
+        }
+        Ok(())
+    }
     #[test]
     fn every_page_and_opening() -> Result<()> {
         let chapters: Vec<book::Chapter> = serde_json::from_slice(&Local.read("chapters.json")?)?;
@@ -59,7 +102,7 @@ mod tests {
                 let sheet = page::Sheet::load(
                     &Local,
                     Page(n),
-                    Some(chapter.number),
+                    Some(Verse::first(chapter.number)),
                     practice::Display::Recall,
                 )?;
                 assert_eq!(sheet.selection.surah, chapter.number);

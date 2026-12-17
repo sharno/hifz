@@ -202,6 +202,7 @@ dependencies = [
  "serde_json",
  "tiny-skia",
  "ttf-parser",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -353,6 +354,7 @@ dependencies = [
  "raw-window-handle",
  "rune-a11y",
  "rune-core",
+ "rune-cpu-boot",
  "rune-devtools",
  "rune-edit",
  "rune-el",
@@ -418,6 +420,19 @@ dependencies = [
  "rune-win32",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "rune-cpu-boot"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6#7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6"
+dependencies = [
+ "bytemuck",
+ "procwatch",
+ "rune-core",
+ "rune-image",
+ "rune-paint",
+ "rune-text",
 ]
 
 [[package]]
@@ -531,6 +546,7 @@ dependencies = [
  "raw-window-handle",
  "rune-a11y",
  "rune-core",
+ "rune-cpu-boot",
  "rune-el",
  "rune-gpu",
  "rune-image",
@@ -559,12 +575,14 @@ name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6#7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6"
 dependencies = [
+ "js-sys",
  "procwatch",
  "rune-core",
  "rune-deflate",
  "rune-objc",
  "rune-vector",
  "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -790,6 +808,7 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6#7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6"
 dependencies = [
  "rune-core",
+ "rune-deflate",
 ]
 
 [[package]]
@@ -813,6 +832,7 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -830,6 +850,7 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -838,6 +859,7 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6#7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6"
 dependencies = [
  "bytemuck",
+ "js-sys",
  "libc",
  "procwatch",
  "rune-core",
@@ -851,6 +873,8 @@ dependencies = [
  "rune-text-fonts",
  "rune-text-types",
  "rune-win32",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -858,10 +882,12 @@ name = "rune-text-types"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6#7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6"
 dependencies = [
+ "js-sys",
  "rune-core",
  "rune-motion",
  "rune-objc",
  "rune-unicode",
+ "wasm-bindgen",
 ]
 
 [[package]]

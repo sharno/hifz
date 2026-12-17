@@ -12,3 +12,7 @@ https://github.com/zonetecde/mushaf-layout/tree/d826d1b6640483ae02707a050774e6b0
 Hifz decodes the original WOFF2 page fonts with Rune at display time.
 Chapter names from https://api.quran.com/api/v4/chapters
 Third-party fonts and Quran data remain subject to their owners' terms.
+
+Juz and rub' boundaries extracted from Tanzil Quran Metadata, CC BY.
+Copyright (C) 2008-2009 Tanzil.info
+https://tanzil.net/res/text/metadata/quran-data.xml

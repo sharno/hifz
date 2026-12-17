@@ -1,0 +1,12 @@
+{
+  "name": "hifz-web",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@tilawa/core": "2.5.1",
+    "onnxruntime-web": "1.30.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

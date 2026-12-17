@@ -1,7 +1,7 @@
 #![cfg(target_vendor = "apple")]
 
 use anyhow::{Context, Result};
-use book::{Page, Surah};
+use book::{Page, Surah, Verse};
 use hifz::{
     Host, Microphone,
     practice::{Event, Selection},
@@ -15,7 +15,7 @@ use std::{
 
 #[repr(C)]
 pub struct HifzHost {
-    save: extern "C" fn(u16, u8),
+    save: extern "C" fn(u16, u8, u16),
     begin: extern "C" fn(u8, u16, u16),
     stop: extern "C" fn(),
 }
@@ -29,8 +29,8 @@ impl Host for Apple {
     fn read(&self, path: &str) -> Result<Vec<u8>> {
         Ok(std::fs::read(self.book.join(path))?)
     }
-    fn save(&self, page: Page, surah: Surah) -> Result<()> {
-        (self.host.save)(page.0, surah.0);
+    fn save(&self, page: Page, verse: Verse) -> Result<()> {
+        (self.host.save)(page.0, verse.surah.0, verse.ayah);
         Ok(())
     }
     fn microphone(&self) -> Option<&dyn Microphone> {
@@ -55,7 +55,7 @@ thread_local! {
     static DELIVER: OnceCell<Box<dyn Fn(Event)>> = const { OnceCell::new() };
 }
 
-fn run(host: HifzHost, page: u16, surah: u8) -> Result<()> {
+fn run(host: HifzHost, page: u16, surah: u8, ayah: u16) -> Result<()> {
     let exe = std::env::current_exe()?;
     let bundle = exe.parent().context("Missing app bundle")?;
     #[cfg(target_os = "macos")]
@@ -67,7 +67,14 @@ fn run(host: HifzHost, page: u16, surah: u8) -> Result<()> {
         book: bundle.join("book"),
         host,
     };
-    let app = ui::app(Box::new(apple), Page(page), Surah(surah))?;
+    let app = ui::app(
+        Box::new(apple),
+        Page(page),
+        Verse {
+            surah: Surah(surah),
+            ayah,
+        },
+    )?;
     let handle = app.handle();
     DELIVER
         .with(|slot| {
@@ -81,8 +88,8 @@ fn run(host: HifzHost, page: u16, surah: u8) -> Result<()> {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hifz_run(host: HifzHost, page: u16, surah: u8) -> bool {
-    run(host, page, surah)
+pub extern "C" fn hifz_run(host: HifzHost, page: u16, surah: u8, ayah: u16) -> bool {
+    run(host, page, surah, ayah)
         .inspect_err(|e| eprintln!("Hifz: {e:#}"))
         .is_ok()
 }

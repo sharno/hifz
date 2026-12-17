@@ -16,21 +16,21 @@ class MainActivity : RuneActivity() {
     private var recording: CompletableDeferred<Unit>? = null
     private var engine: Tilawa? = null
 
-    private external fun attach(page: Int, surah: Int)
+    private external fun attach(page: Int, surah: Int, ayah: Int)
     private external fun deliver(json: String)
     private external fun detach()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         System.loadLibrary("hifz")
-        attach(bookmark.getInt("page", 1), bookmark.getInt("surah", 1))
+        attach(bookmark.getInt("page", 1), bookmark.getInt("surah", 1), bookmark.getInt("ayah", 1))
         super.onCreate(savedInstanceState)
     }
 
     // Called by the Rune UI on Android's main thread.
     fun readAsset(path: String): ByteArray = assets.open(path).use { it.readBytes() }
 
-    fun save(page: Int, surah: Int) {
-        bookmark.edit().putInt("page", page).putInt("surah", surah).apply()
+    fun save(page: Int, surah: Int, ayah: Int) {
+        bookmark.edit().putInt("page", page).putInt("surah", surah).putInt("ayah", ayah).apply()
     }
 
     fun begin(surah: Int, first: Int, last: Int) {

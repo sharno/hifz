@@ -1,4 +1,4 @@
-use book::{Location, Surah};
+use book::{Location, Surah, Verse};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -90,17 +90,21 @@ pub struct Selection {
 }
 
 impl Selection {
-    pub fn new(words: &[(usize, Location)], preferred: Option<Surah>) -> Option<Self> {
-        let surah = preferred
-            .filter(|s| words.iter().any(|(_, at)| at.surah == *s))
-            .unwrap_or(words.first()?.1.surah);
+    pub fn new(words: &[(usize, Location)], preferred: Option<Verse>) -> Option<Self> {
+        let start = preferred
+            .filter(|v| {
+                words
+                    .iter()
+                    .any(|(_, at)| at.surah == v.surah && at.ayah >= v.ayah)
+            })
+            .unwrap_or(Verse::first(words.first()?.1.surah));
         let words: Vec<_> = words
             .iter()
             .copied()
-            .filter(|(_, at)| at.surah == surah)
+            .filter(|(_, at)| at.surah == start.surah && at.ayah >= start.ayah)
             .collect();
         Some(Self {
-            surah,
+            surah: start.surah,
             first: words.first()?.1.ayah,
             last: words.last()?.1.ayah,
             words,

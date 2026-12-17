@@ -10,3 +10,4 @@ local.properties
 /target/
 /macos/.build/
 /macos/.swiftpm/
+web/node_modules/

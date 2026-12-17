@@ -38,3 +38,35 @@ pub enum Token {
     },
     Marker(char),
 }
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Verse {
+    pub surah: Surah,
+    pub ayah: u16,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
+pub struct Juz(pub u8);
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
+pub struct Rub(pub u8);
+
+#[derive(Deserialize, Serialize)]
+pub struct Section {
+    pub start: Verse,
+    pub page: Page,
+    pub opening: String,
+    pub juz: Juz,
+    pub rub: Option<Rub>,
+}
+
+impl Section {
+    pub fn starts_juz(&self) -> bool {
+        self.rub.is_some_and(|r| r.0 % 8 == 1)
+    }
+}
+
+impl Verse {
+    pub fn first(surah: Surah) -> Self {
+        Self { surah, ayah: 1 }
+    }
+}

@@ -1,4 +1,4 @@
-use crate::{Host, Page, Selection, Surah, practice::Event, ui};
+use crate::{Host, Page, Selection, Surah, Verse, practice::Event, ui};
 use anyhow::{Context, Result};
 use jni::{
     JNIEnv, JavaVM,
@@ -27,12 +27,16 @@ impl Host for Android {
             .l()?;
         Ok(env.convert_byte_array(JByteArray::from(bytes))?)
     }
-    fn save(&self, page: Page, surah: Surah) -> Result<()> {
+    fn save(&self, page: Page, verse: Verse) -> Result<()> {
         self.vm.get_env()?.call_method(
             &self.activity,
             "save",
-            "(II)V",
-            &[i32::from(page.0).into(), i32::from(surah.0).into()],
+            "(III)V",
+            &[
+                i32::from(page.0).into(),
+                i32::from(verse.surah.0).into(),
+                i32::from(verse.ayah).into(),
+            ],
         )?;
         Ok(())
     }
@@ -67,7 +71,7 @@ impl crate::Microphone for Android {
 // on the Android main thread, which also delivers the SDK's collected events.
 enum Binding {
     Detached,
-    Pending(Android, Page, Surah),
+    Pending(Android, Page, Verse),
     Running(AppHandle<ui::Reader>),
 }
 thread_local! { static BINDING:RefCell<Binding>=const {RefCell::new(Binding::Detached)}; }
@@ -78,6 +82,7 @@ extern "system" fn Java_com_sharno_hifz_MainActivity_attach(
     activity: JObject,
     page: jint,
     surah: jint,
+    ayah: jint,
 ) {
     let attach = || -> Result<Binding> {
         let host = Android {
@@ -87,7 +92,10 @@ extern "system" fn Java_com_sharno_hifz_MainActivity_attach(
         Ok(Binding::Pending(
             host,
             Page(page.try_into()?),
-            Surah(surah.try_into()?),
+            Verse {
+                surah: Surah(surah.try_into()?),
+                ayah: ayah.try_into()?,
+            },
         ))
     };
     match attach() {
@@ -101,8 +109,8 @@ extern "system" fn Java_com_sharno_hifz_MainActivity_attach(
 }
 
 fn start() {
-    if let Binding::Pending(host, page, surah) = BINDING.replace(Binding::Detached) {
-        match ui::app(Box::new(host), page, surah) {
+    if let Binding::Pending(host, page, verse) = BINDING.replace(Binding::Detached) {
+        match ui::app(Box::new(host), page, verse) {
             Ok(app) => {
                 BINDING.set(Binding::Running(app.handle()));
                 app.run();

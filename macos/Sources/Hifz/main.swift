@@ -78,13 +78,14 @@ guard let resources = Bundle.main.resourceURL else { exit(1) }
 let offline = resources.appendingPathComponent("book/offline", isDirectory: true)
 let recitation = MainActor.assumeIsolated { Recitation(assets: offline) }
 let defaults = UserDefaults.standard
-defaults.register(defaults: ["page": 1, "surah": 1])
+defaults.register(defaults: ["page": 1, "surah": 1, "ayah": 1])
 let page = defaults.integer(forKey: "page")
 let surah = defaults.integer(forKey: "surah")
 let callbacks = HifzHost(
-    save: { page, surah in
+    save: { page, surah, ayah in
         UserDefaults.standard.set(Int(page), forKey: "page")
         UserDefaults.standard.set(Int(surah), forKey: "surah")
+        UserDefaults.standard.set(Int(ayah), forKey: "ayah")
     },
     begin: { surah, first, last in
         let passage = Passage(surah: Int(surah), fromAyah: Int(first), toAyah: Int(last))
@@ -93,7 +94,7 @@ let callbacks = HifzHost(
     stop: { MainActor.assumeIsolated { recitation.stop() } }
 )
 if !hifz_run(callbacks, (1...604).contains(page) ? UInt16(page) : 1,
-             (1...114).contains(surah) ? UInt8(surah) : 1) {
+             (1...114).contains(surah) ? UInt8(surah) : 1, UInt16(exactly: defaults.integer(forKey: "ayah")) ?? 1) {
     #if os(macOS)
     let alert = NSAlert()
     alert.messageText = "Hifz couldn’t open the Mushaf."
