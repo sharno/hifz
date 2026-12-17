@@ -2,7 +2,7 @@
 
 [Open Hifz in your browser](https://sharno.github.io/hifz/) or get a native build from [GitHub Releases](https://github.com/sharno/hifz/releases). Practice Quran memorization from the 604-page Madina Mushaf (Uthmani script, Hafs).
 
-The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. Android, Swift and browser hosts connect Rune to the microphone, Tilawa SDK, assets and bookmark storage. The native apps bundle the pages and models for offline use. The browser downloads pages on demand and fetches the models when you first recite. Audio stays on your device.
+The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. Rust desktop, Android, Swift and browser hosts connect Rune to the microphone, Tilawa SDK, assets and bookmark storage. The native apps bundle the pages and models for offline use. The browser downloads pages on demand and fetches the models when you first recite. Audio stays on your device.
 
 If you installed the original v0.1.0 Android debug build, uninstall it once before switching to the release signing key. This clears your bookmark.
 
@@ -33,9 +33,21 @@ cargo run --locked -p xtask -- web
 
 ## Windows and Linux
 
-On Debian or Ubuntu x64, install the `.deb` package and open Hifz from the applications menu. For the portable archives, extract the entire folder and open `Hifz.exe` on Windows or run `./Hifz` on Linux. Keep the resources directory next to the executable. Both x64 packages include Chromium, the Rune WebAssembly reader, all pages and the Tilawa models. They work offline and keep your bookmark locally. The portable Linux build needs a graphical session and unprivileged user namespaces. Use the Debian package on Ubuntu when those namespaces are restricted.
+Windows and Linux use Rune's native window and renderer. A Rust worker captures audio with CPAL, runs both models using native ONNX Runtime and hosts Tilawa's embedded SDK in QuickJS. Both downloads include the full Mushaf and work offline.
 
-To build both archives on Linux or macOS, install the web prerequisites above, Node.js 24, tar and zip. Run `TAG=v0.2.2 cargo run --locked -p xtask -- desktop`. The release workflow launches both packages with a simulated microphone.
+- On Windows x64, extract the ZIP first. Keep `Hifz.exe` with the book, SDK and runtime library.
+- On Linux x64, make the AppImage executable and run it. Use `./Hifz-Linux-x64.AppImage --appimage-extract-and-run` if FUSE is unavailable.
+
+Build on the target OS with Rust, curl and tar. On Ubuntu 24.04 install `libasound2-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev`. Use the MSVC Rust toolchain on Windows.
+
+```sh
+cargo build --locked --release -p hifz-desktop
+cargo run --locked -p xtask -- desktop
+cp target/release/hifz-desktop build/native/Hifz
+build/native/Hifz
+```
+
+On Windows copy `target/release/hifz-desktop.exe` to `build/native/Hifz.exe`. The [desktop workflow](.github/workflows/desktop.yml) runs the packaged executable on each OS, draws a Rune frame and checks a Yā-Sīn recording with and without ayah 3.
 
 ## iOS
 
@@ -104,8 +116,7 @@ Publish a GitHub release or prerelease from a version tag such as `v1.2.0`. The 
 | --- | --- |
 | `Hifz.apk` | Android ARM64, recommended for most phones |
 | `Hifz-Windows-x64.zip` | Windows x64, unsigned |
-| `Hifz-Linux-amd64.deb` | Debian or Ubuntu x64 |
-| `Hifz-Linux-x64.tar.gz` | Portable Linux x64 |
+| `Hifz-Linux-x64.AppImage` | Linux x64 |
 | `Hifz-macOS.zip` | Apple Silicon and Intel, ad hoc signed, no notarization |
 | `Hifz-iOS-unsigned.ipa` | iPhone and iPad, requires your signing identity |
 | `Hifz-iOS-simulator.zip` | iOS Simulator on Apple Silicon |

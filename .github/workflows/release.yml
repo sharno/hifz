@@ -23,7 +23,7 @@ jobs:
         run: |
           rustc --version
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libxkbcommon-x11-dev
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo run --locked -p xtask -- assets
@@ -71,8 +71,6 @@ jobs:
 
   desktop:
     uses: ./.github/workflows/desktop.yml
-    with:
-      version: ${{ github.event.release.tag_name || 'v0.0.0' }}
 
   apple:
     # Use Swift 6.4 for universal builds. Swift 6.3 copies ONNX twice.
@@ -182,13 +180,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{android,universal,ios,simulator,desktop}'
+          pattern: '{android,universal,ios,simulator,windows,linux}'
           merge-multiple: true
       - name: Attach all builds to the published release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          files=(Hifz.apk Hifz-Linux-amd64.deb Hifz-Linux-x64.tar.gz Hifz-Windows-x64.zip Hifz-macOS.zip Hifz-iOS-unsigned.ipa Hifz-iOS-simulator.zip)
+          files=(Hifz.apk Hifz-Linux-x64.AppImage Hifz-Windows-x64.zip Hifz-macOS.zip Hifz-iOS-unsigned.ipa Hifz-iOS-simulator.zip)
           sha256sum "${files[@]}" > SHA256SUMS
           gh release upload "$TAG" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

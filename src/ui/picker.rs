@@ -248,18 +248,14 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
         .px(5.)
         .child(stacked("Hifz", "حفظ", 18., PINE));
     #[cfg(target_arch = "wasm32")]
-    let header = if crate::web::bundled() {
-        header
-    } else {
-        header.child(el().w(10.)).child(
-            bilingual("offline", "Offline", "بلا إنترنت", |_| {
-                crate::web::open_offline()
-            })
-            .w(70.)
-            .h(42.)
-            .fill(Color::srgb(0xe5ede6)),
-        )
-    };
+    let header = header.child(el().w(10.)).child(
+        bilingual("offline", "Offline", "بلا إنترنت", |_| {
+            crate::web::open_offline()
+        })
+        .w(70.)
+        .h(42.)
+        .fill(Color::srgb(0xe5ede6)),
+    );
     let header = header.child(el().grow(1.)).child(
         col()
             .key("resume")

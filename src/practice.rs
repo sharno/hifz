@@ -49,7 +49,7 @@ pub struct Span {
 }
 #[derive(Deserialize)]
 pub struct Candidate {
-    word: Location,
+    pub word: Location,
     span: Span,
 }
 #[derive(Deserialize)]

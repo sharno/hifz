@@ -4,7 +4,6 @@ import { MicrophoneError, memoryStorage, type MemorizationPassage } from "@tilaw
 import { offlineControls } from "./offline";
 
 const assets = new Map<string, Uint8Array>();
-const bundled = location.protocol === "hifz:";
 const pagePaths = (page: number) => [`pages/${page}.json`, `pages/${page}.woff2`];
 
 async function load(paths: readonly string[]) {
@@ -53,7 +52,7 @@ function recitation() {
         engine = await createTilawa({
           tier: "lite", models: "v3", telemetry: false, threads: 1, signal,
           // The service worker already persists both models. Avoid a second disk copy.
-          storage: bundled || navigator.serviceWorker?.controller ? memoryStorage() : undefined,
+          storage: navigator.serviceWorker?.controller ? memoryStorage() : undefined,
           assetBase: new URL("./", location.href).href,
           wasmPaths: new URL("./ort/", location.href).href,
         });
@@ -96,11 +95,10 @@ function recitation() {
 }
 
 async function boot() {
-  const openOffline = bundled ? () => window.alert("Reinstall Hifz to restore this page. · أعد تثبيت حفظ لاستعادة الصفحة.") : offlineControls();
+  const openOffline = offlineControls();
   const saved = lastPage();
   Object.assign(globalThis, { hifz: {
     ...recitation(),
-    bundled: () => bundled,
     open_offline: openOffline,
     asset: (path: string) => assets.get(path),
     ready: (page: number) => pagePaths(page).every(path => assets.has(path)),

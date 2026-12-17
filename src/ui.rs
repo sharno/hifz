@@ -493,14 +493,18 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
     let state = Reader::new(host, page, verse).context("opening the Mushaf")?;
     let mut spec = AppSpec::without_init("Hifz · حفظ", (560., 780.), view);
     spec.on_key = Some(shortcut);
-    #[cfg(target_vendor = "apple")]
-    return Ok(spec.with_state(state).on_focus(|s, focused, _| {
-        if !focused && matches!(s.take, Take::Listening(..)) {
+    let app = spec.with_state(state);
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "windows"))]
+    let app = app.on_focus(|s, focused, _| {
+        // The Apple microphone permission dialog can take focus during startup.
+        let recording = matches!(s.take, Take::Listening(..))
+            || (cfg!(any(target_os = "windows", target_os = "linux"))
+                && matches!(s.take, Take::Preparing | Take::Loading));
+        if !focused && recording {
             s.recite();
         }
-    }));
-    #[cfg(not(target_vendor = "apple"))]
-    Ok(spec.with_state(state))
+    });
+    Ok(app)
 }
 
 #[cfg(test)]

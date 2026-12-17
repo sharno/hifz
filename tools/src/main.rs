@@ -1,4 +1,5 @@
 mod apple;
+mod desktop;
 mod web;
 use anyhow::{Context, Result, bail, ensure};
 use book::{Chapter, Juz, Line, Location, Page, Rub, Section, Surah, Token, Verse};
@@ -380,7 +381,7 @@ fn main() -> Result<()> {
         Some("host") => host(),
         Some("assets") => assets(),
         Some("web") => web::build(),
-        Some("desktop") => web::desktop(),
+        Some("desktop") => desktop::stage(),
         Some("macos") => apple::macos(apple::Mac::Host),
         Some("universal") => apple::macos(apple::Mac::Universal),
         Some("ios") => apple::ios(apple::Ios::Device),
