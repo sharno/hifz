@@ -71,15 +71,16 @@ jobs:
           retention-days: 1
 
   apple:
-    runs-on: macos-26
+    # Use Swift 6.4 for universal builds. Swift 6.3 copies ONNX twice.
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {platform: universal, target: x86_64-apple-darwin, archive: Hifz-macOS.zip}
-          - {platform: ios, target: aarch64-apple-ios, archive: Hifz-iOS-unsigned.ipa}
-          - {platform: simulator, target: aarch64-apple-ios-sim, archive: Hifz-iOS-simulator.zip}
+          - {platform: universal, runner: xcode-27, target: x86_64-apple-darwin, archive: Hifz-macOS.zip}
+          - {platform: ios, runner: macos-26, target: aarch64-apple-ios, archive: Hifz-iOS-unsigned.ipa}
+          - {platform: simulator, runner: macos-26, target: aarch64-apple-ios-sim, archive: Hifz-iOS-simulator.zip}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
