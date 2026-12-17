@@ -1,0 +1,14 @@
+[package]
+name = "hifz-macos"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+hifz = { path = ".." }
+book = { path = "../book" }
+anyhow.workspace = true
+serde_json.workspace = true

@@ -1,8 +1,8 @@
 # Hifz
 
-Hifz is an offline Android app for memorizing the Quran from the 604-page Madina Mushaf (Uthmani script, Hafs).
+Hifz is an offline Android and macOS app for memorizing the Quran from the 604-page Madina Mushaf (Uthmani script, Hafs).
 
-The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. The Android host connects Rune to the microphone, Tilawa SDK, assets and bookmark storage. The Rust `xtask` tool prepares the assets and stages Rune’s matching Android host from the locked Cargo dependency.
+The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. The Android and macOS hosts connect Rune to the microphone, Tilawa SDK, assets and bookmark storage. The Rust `xtask` tool prepares the assets and packages the app.
 
 Download the APK from [GitHub Releases](https://github.com/sharno/hifz/releases). If you installed the original v0.1.0 debug build, uninstall it once before switching to the release signing key. This clears your bookmark.
 
@@ -15,7 +15,20 @@ Download the APK from [GitHub Releases](https://github.com/sharno/hifz/releases)
 
 Recognition is fallible. A word without a warning can still be incorrect. Hifz saves only the bookmark. The microphone stops when the app goes into the background.
 
-## Build
+## macOS
+
+With rustup and the Apple command line tools installed, run these commands from the repository root on a Mac running macOS 14 or newer.
+
+```sh
+cargo run --locked -p xtask -- macos
+open build/Hifz.app
+```
+
+The build links [Tilawa for Swift](https://github.com/yazinsai/tilawa/tree/v2.5.1/packages/tilawa-swift), bundles the pages and models, and verifies recitation using a clean recording and one with a missing ayah. The app is ad hoc signed for local use. Drag it to Applications to keep it after cleaning the build directory.
+
+Use **⌘F** to search, **←** to advance, **→** to go back, and **Space** to start or stop reciting. **W** reveals a word, **L** reveals a line and **H** toggles the page text. Allow microphone access on the first recitation.
+
+## Android
 
 The default APK targets 64-bit ARM devices running Android 8 or newer. With Nix flakes enabled, run from this directory.
 
@@ -30,7 +43,7 @@ Without Nix, install rustup, cargo-ndk 4.1.2, curl, JDK 17, Android SDK 36, buil
 
 The first build downloads checksum-pinned models, a reference and the page archive. Hifz decodes each original QPC V2 WOFF2 font as its page opens. The app has no Internet permission and runs on first launch without a connection. Tilawa telemetry is disabled.
 
-## Desktop preview
+## Manual reader preview
 
 Run these commands from the repository root to preview the same Rune reader and practice manually. The preview has no audio or persistent bookmark.
 

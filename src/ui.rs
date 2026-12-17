@@ -2,8 +2,8 @@ use crate::{Host, page::*, practice::*};
 use anyhow::{Context, Result};
 use book::{Chapter, Page, Surah};
 use rune::{
-    App, AppSpec, Color, Cx, El, Key, Phase, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col,
-    el, row, text, text_input,
+    App, AppSpec, Color, Cx, El, Key, KeyEvent, Phase, ScrollSpec, SurfaceFit, TextEdit, TextStyle,
+    Tx, col, el, row, text, text_input,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -401,8 +401,11 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
     let [top, right, bottom, left] = cx.safe_area();
     let bottom = bottom.max(cx.keyboard_inset()) + 12.;
     let top = top + 6.;
+    let available = w - left - right - 24.;
+    let width = available.min(720.);
+    let margin = (available - width) / 2.;
     let body = match s.screen {
-        Screen::Reader => reader(s, w - left - right - 24., h - top - bottom),
+        Screen::Reader => reader(s, width, h - top - bottom),
         Screen::Picker => picker(s),
     };
     col()
@@ -410,24 +413,52 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
         .h_full()
         .fill(Color::srgb(PAPER))
         .pt(top)
-        .pl(left + 12.)
-        .pr(right + 12.)
+        .pl(left + 12. + margin)
+        .pr(right + 12. + margin)
         .pb(bottom)
         .child(body)
 }
-pub fn app(host: Box<dyn Host>, page: Page, surah: Surah) -> Result<App<Reader>> {
-    let state = Reader::new(host, page, surah).context("opening the Mushaf")?;
-    let mut spec = AppSpec::without_init("Hifz", (412., 860.), view);
-    spec.on_key = Some(|s, ev, tx: &mut Tx| {
-        if ev.key == Key::Escape && s.screen == Screen::Picker {
+
+fn shortcut(s: &mut Reader, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    match (s.screen, &ev.key) {
+        (Screen::Picker, Key::Escape) => {
             tx.blur();
             s.query.clear();
             s.screen = Screen::Reader;
-            true
-        } else {
-            false
         }
-    });
+        (Screen::Reader, Key::Command('f')) if !s.take.active() => {
+            s.screen = Screen::Picker;
+            tx.focus("query", true);
+        }
+        (Screen::Reader, Key::Left | Key::PageDown) => s.open(Page(s.page.number.0 + 1), None),
+        (Screen::Reader, Key::Right | Key::PageUp) => s.open(Page(s.page.number.0 - 1), None),
+        (Screen::Reader, Key::Text(key)) if !tx.key_repeat() => match key.as_str() {
+            "w" => s.reveal(Hint::Word),
+            "l" => s.reveal(Hint::Line),
+            "h" => s.toggle(),
+            " " => s.recite(),
+            _ => return false,
+        },
+        _ => return false,
+    }
+    true
+}
+
+pub fn app(host: Box<dyn Host>, page: Page, surah: Surah) -> Result<App<Reader>> {
+    // Swift's static linker can discard Rune's pre-main registration constructor.
+    // Register the platform and paint hooks before creating the first window.
+    #[cfg(target_os = "macos")]
+    rune::ensure_el_hooks();
+    let state = Reader::new(host, page, surah).context("opening the Mushaf")?;
+    let mut spec = AppSpec::without_init("Hifz", (560., 780.), view);
+    spec.on_key = Some(shortcut);
+    #[cfg(target_os = "macos")]
+    return Ok(spec.with_state(state).on_focus(|s, focused, _| {
+        if !focused && s.take == Take::Listening {
+            s.recite();
+        }
+    }));
+    #[cfg(not(target_os = "macos"))]
     Ok(spec.with_state(state))
 }
 
@@ -435,6 +466,34 @@ pub fn app(host: Box<dyn Host>, page: Page, surah: Surah) -> Result<App<Reader>>
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
+
+    #[test]
+    fn keyboard_navigation_and_hints_stay_out_of_search() -> Result<()> {
+        let state = Reader::new(Box::new(crate::Local), Page(1), Surah(1))?;
+        let mut rt = Runtime::new(state, view, (1024., 720.), Env::new(false, 2.));
+        rt.on_key = Some(shortcut);
+        rt.frame(0.);
+        let mut press = |key, time| {
+            rt.key(KeyEvent {
+                key,
+                mods: Default::default(),
+            });
+            rt.frame(time);
+            (
+                rt.state.page.number,
+                rt.state.progress.hints.len(),
+                rt.state.screen == Screen::Picker,
+            )
+        };
+        assert_eq!(press(Key::Left, 0.1), (Page(2), 0, false));
+        assert_eq!(press(Key::Right, 0.2), (Page(1), 0, false));
+        assert_eq!(press(Key::Text("w".into()), 0.3), (Page(1), 1, false));
+        assert_eq!(press(Key::Text("l".into()), 0.4), (Page(1), 4, false));
+        assert_eq!(press(Key::Command('f'), 0.5), (Page(1), 4, true));
+        assert_eq!(press(Key::Text("w".into()), 0.6), (Page(1), 4, true));
+        assert_eq!(rt.state.query.text, "w");
+        Ok(())
+    }
 
     #[test]
     fn controls_and_shared_page_selection() -> Result<()> {

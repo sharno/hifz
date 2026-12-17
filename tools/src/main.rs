@@ -1,3 +1,4 @@
+mod macos;
 use anyhow::{Context, Result, bail, ensure};
 use book::{Chapter, Line, Location, Page, Surah, Token};
 use serde::Deserialize;
@@ -298,20 +299,24 @@ fn host() -> Result<()> {
     Ok(())
 }
 
+fn clip() -> Result<PathBuf> {
+    download(
+        "yasin.wav",
+        "https://raw.githubusercontent.com/yazinsai/tilawa/2b798a8af85a3f158fbffaf20c56549d3bf79c46/packages/tilawa-flutter/example/assets/yasin-16k.wav",
+        "bf1be2d1d9e444214cc192cecadd2c5ec64daa8d12e134edd36db5f46ccb3dd7",
+    )
+}
+
 fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
         Some("host") => host(),
         Some("assets") => assets(),
+        Some("macos") => macos::build(),
         Some("clip") => {
             fs::create_dir_all("build/generated/clip")?;
-            let input = download(
-                "yasin.wav",
-                "https://raw.githubusercontent.com/yazinsai/tilawa/2b798a8af85a3f158fbffaf20c56549d3bf79c46/packages/tilawa-flutter/example/assets/yasin-16k.wav",
-                "bf1be2d1d9e444214cc192cecadd2c5ec64daa8d12e134edd36db5f46ccb3dd7",
-            )?;
-            fs::copy(input, "build/generated/clip/yasin.wav")?;
+            fs::copy(clip()?, "build/generated/clip/yasin.wav")?;
             Ok(())
         }
-        _ => bail!("usage: cargo run -p xtask -- assets|host|clip"),
+        _ => bail!("usage: cargo run -p xtask -- assets|host|clip|macos"),
     }
 }

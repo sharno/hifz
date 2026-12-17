@@ -1,5 +1,5 @@
 [workspace]
-members = ["tools", "book"]
+members = ["tools", "book", "macos"]
 resolver = "3"
 
 [package]
