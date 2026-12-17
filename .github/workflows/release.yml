@@ -70,54 +70,9 @@ jobs:
           retention-days: 1
 
   desktop:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: '1.4.5'
-      - name: Package Windows and Linux with the offline reader
-        env:
-          TAG: ${{ github.event.release.tag_name || 'v0.0.0' }}
-        run: |
-          rustup target add wasm32-unknown-unknown
-          pkg=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
-          curl --retry 3 -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$pkg.tar.gz" -o bindgen.tar.gz
-          echo '9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  bindgen.tar.gz' | sha256sum -c
-          tar -xzf bindgen.tar.gz "$pkg/wasm-bindgen"
-          PATH="$PWD/$pkg:$PATH" cargo run --locked -p xtask -- desktop
-      - name: Launch packaged Linux app
-        run: |
-          tar -xzf build/Hifz-Linux-x64.tar.gz
-          xvfb-run -a ./Hifz-linux-x64/Hifz --hifz-smoke
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop
-          path: |
-            build/Hifz-Linux-x64.tar.gz
-            build/Hifz-Windows-x64.zip
-          if-no-files-found: error
-          compression-level: 0
-
-  windows:
-    needs: desktop
-    runs-on: windows-2025
-    timeout-minutes: 12
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: desktop
-      - name: Launch packaged Windows app
-        run: |
-          Expand-Archive Hifz-Windows-x64.zip
-          $app = Start-Process .\Hifz-Windows-x64\Hifz-win32-x64\Hifz.exe -ArgumentList '--hifz-smoke' -PassThru -Wait
-          exit $app.ExitCode
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ github.event.release.tag_name || 'v0.0.0' }}
 
   apple:
     # Use Swift 6.4 for universal builds. Swift 6.3 copies ONNX twice.
@@ -220,7 +175,7 @@ jobs:
 
   publish:
     if: github.event_name == 'release'
-    needs: [sign, apple, windows]
+    needs: [sign, apple, desktop]
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -234,6 +189,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          files=(Hifz.apk Hifz-Linux-x64.tar.gz Hifz-Windows-x64.zip Hifz-macOS.zip Hifz-iOS-unsigned.ipa Hifz-iOS-simulator.zip)
+          files=(Hifz.apk Hifz-Linux-amd64.deb Hifz-Linux-x64.tar.gz Hifz-Windows-x64.zip Hifz-macOS.zip Hifz-iOS-unsigned.ipa Hifz-iOS-simulator.zip)
           sha256sum "${files[@]}" > SHA256SUMS
           gh release upload "$TAG" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

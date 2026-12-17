@@ -33,7 +33,7 @@ cargo run --locked -p xtask -- web
 
 ## Windows and Linux
 
-Extract the entire archive, then open `Hifz.exe` on Windows or run `./Hifz` on Linux. Keep the resources directory next to the executable. Both x64 packages include Chromium, the Rune WebAssembly reader, all pages and the Tilawa models. They work offline and keep your bookmark locally. The Linux build needs a graphical session and Chromium sandbox support.
+On Debian or Ubuntu x64, install the `.deb` package and open Hifz from the applications menu. For the portable archives, extract the entire folder and open `Hifz.exe` on Windows or run `./Hifz` on Linux. Keep the resources directory next to the executable. Both x64 packages include Chromium, the Rune WebAssembly reader, all pages and the Tilawa models. They work offline and keep your bookmark locally. The portable Linux build needs a graphical session and unprivileged user namespaces. Use the Debian package on Ubuntu when those namespaces are restricted.
 
 To build both archives on Linux or macOS, install the web prerequisites above, Node.js 24, tar and zip. Run `TAG=v0.2.2 cargo run --locked -p xtask -- desktop`. The release workflow launches both packages with a simulated microphone.
 
@@ -104,7 +104,8 @@ Publish a GitHub release or prerelease from a version tag such as `v1.2.0`. The 
 | --- | --- |
 | `Hifz.apk` | Android ARM64, recommended for most phones |
 | `Hifz-Windows-x64.zip` | Windows x64, unsigned |
-| `Hifz-Linux-x64.tar.gz` | Linux x64 |
+| `Hifz-Linux-amd64.deb` | Debian or Ubuntu x64 |
+| `Hifz-Linux-x64.tar.gz` | Portable Linux x64 |
 | `Hifz-macOS.zip` | Apple Silicon and Intel, ad hoc signed, no notarization |
 | `Hifz-iOS-unsigned.ipa` | iPhone and iPad, requires your signing identity |
 | `Hifz-iOS-simulator.zip` | iOS Simulator on Apple Silicon |

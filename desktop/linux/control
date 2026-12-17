@@ -1,0 +1,8 @@
+Package: hifz
+Architecture: amd64
+Maintainer: sharno <sharno@users.noreply.github.com>
+Section: education
+Priority: optional
+Depends: libgtk-3-0 | libgtk-3-0t64, libnss3, libasound2 | libasound2t64, libgbm1, libxss1, libxtst6, libx11-xcb1, libdrm2
+Description: Quran memorization with local recitation feedback
+ Practice all 604 pages of the Madina Mushaf offline with Hifz.
