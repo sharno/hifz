@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::Path,
     time,
@@ -440,12 +440,12 @@ fn snapshot(take: Take, progress: &Progress, selection: &Selection) -> Snapshot 
         Take::Denied => "denied".to_owned(),
         Take::Failed => "failed".to_owned(),
     };
-    let mut marks: Vec<String> = progress
+    // Sorted, so both readers list marks the same way whatever their ids.
+    let marks: BTreeSet<String> = progress
         .marks
         .values()
         .map(|(at, c)| format!("{} {}", key(*at), c.names().0))
         .collect();
-    marks.sort();
     Snapshot {
         stage,
         shown: selection
@@ -454,7 +454,7 @@ fn snapshot(take: Take, progress: &Progress, selection: &Selection) -> Snapshot 
             .filter(|(_, at)| progress.shown(selection, *at))
             .map(|(_, at)| key(*at))
             .collect(),
-        marks,
+        marks: marks.into_iter().collect(),
     }
 }
 
