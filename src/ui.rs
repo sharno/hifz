@@ -413,9 +413,7 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
             MUTED,
         ))
         .on_press(Reader::show_picker);
-    // Next stays on the left in both languages, matching the Mushaf swipe direction.
-    let header = row()
-        .dir(rune::Direction::Ltr)
+    let navigation = row()
         .w_full()
         .center_y()
         .child(
@@ -441,6 +439,7 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
     };
     let controls = row().w_full().center_y().gap(6.).px(4.).child(
         label(lang.pick(en, ar), lang.pick(13., 15.), 500., ink)
+            .dir(lang.direction())
             .grow(1.)
             .shrink(),
     );
@@ -459,6 +458,7 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
                     color,
                 )
                 .key("delay")
+                .dir(lang.direction())
                 .label(lang.pick(
                     format!("Estimated feedback delay {seconds:.1} seconds"),
                     format!("تأخير {seconds:.1} ثانية"),
@@ -493,9 +493,9 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
         .w_full()
         .center_y()
         .gap(8.)
-        .child(hint("word", "Word", "كلمة", Hint::Word))
-        .child(hint("line", "Line", "سطر", Hint::Line))
         .child(hint("ayah", "Ayah", "آية", Hint::Ayah))
+        .child(hint("line", "Line", "سطر", Hint::Line))
+        .child(hint("word", "Word", "كلمة", Hint::Word))
         .child(
             el().key("recite")
                 .role("button")
@@ -509,9 +509,17 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
                 .child(label(lang.pick(mic, mic_ar), 15., 600., 0xffffff))
                 .on_press(Reader::recite),
         );
-    if width >= 460. && height < 460. && width > height {
+    // Keep the same thumb positions in both languages. Only text follows
+    // the locale here, so Recite always lands in the bottom-right corner.
+    let toolbar = col()
+        .dir(rune::Direction::Ltr)
+        .child(controls)
+        .child(navigation)
+        .child(actions);
+    if width >= 460. && height < 460. {
         let page_width = (height * 0.85).min(width - 268.);
         return row()
+            .dir(rune::Direction::Ltr)
             .w_full()
             .h_full()
             .gap(12.)
@@ -523,20 +531,15 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
                 col()
                     .w(width - page_width - 12.)
                     .h_full()
-                    .center()
-                    .gap(8.)
-                    .child(header)
-                    .child(controls)
-                    .child(actions),
+                    .child(el().grow(1.))
+                    .child(toolbar.w_full().gap(8.)),
             );
     }
     col()
         .w_full()
         .h_full()
-        .child(header)
         .child(paper(s, width, (height - 156.).max(1.)))
-        .child(controls)
-        .child(actions)
+        .child(toolbar.w_full())
 }
 
 pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
@@ -773,16 +776,31 @@ mod tests {
                 "drag {dx}, got {}",
                 offset(&rt)?
             );
-            rt.touch(1, TouchPhase::Ended, x + dx, y, 0.2);
-            rt.frame(0.016);
-            rt.frame(0.05);
-            let mid = offset(&rt)?.abs();
-            if dx.abs() < 32. {
-                assert!(mid > 0. && mid < dx.abs(), "return at {mid}");
-            } else {
-                assert!(mid > dx.abs() && mid < 366., "turn at {mid}");
-            }
-            for _ in 0..20 {
+            // Android can deliver the last move and release in the same frame.
+            rt.touch(1, TouchPhase::Moved, x + dx + 1., y, 0.19);
+            rt.touch(1, TouchPhase::Ended, x + dx + 1., y, 0.2);
+            rt.frame(0.);
+            let returning = dx.abs() < 32.;
+            let target = if returning { 0. } else { dx.signum() * 366. };
+            let sample = |rt: &mut Runtime<Reader>| -> Result<f32> {
+                for _ in 0..5 {
+                    rt.frame(if returning { 0.014 } else { 0.02 });
+                }
+                Ok((offset(rt)? - dx) / (target - dx))
+            };
+            let first = sample(&mut rt)?;
+            let middle = sample(&mut rt)?;
+            let last = sample(&mut rt)?;
+            assert!(0. < first && first < 0.5, "first quarter: {first}");
+            assert!(
+                first < middle && middle < last && last < 1.,
+                "{first}, {middle}, {last}"
+            );
+            assert!(
+                last - middle < middle - first,
+                "should slow down before landing"
+            );
+            for _ in 0..8 {
                 rt.frame(0.016);
             }
             assert_eq!(rt.state.page.number, Page(page));
@@ -887,6 +905,31 @@ mod tests {
             assert!(rt.state.screen == Screen::Picker);
             assert!(rt.state.query.text.is_empty() && !rt.state.query.focused);
             assert!(rt.find("resume").is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reader_keeps_controls_within_thumb_reach_in_both_languages() -> Result<()> {
+        for (w, h) in [(320., 569.), (569., 320.)] {
+            let state = Reader::new(Box::new(TestHost), Page(2), Verse::first(Surah(2)))?;
+            let mut rt = Runtime::new(state, view, (w, h), Env::new(false, 2.));
+            for locale in ["en", "ar"] {
+                rt.set_languages([locale]);
+                rt.frame(0.);
+                tap(&mut rt, "resume", 0.01)?;
+                let at = |key| rt.find(key).context("missing reader control");
+                let (recite, bottom) = at("recite")?;
+                assert!(recite > w - 100. && bottom > h - 60.);
+                assert!(at("ayah")?.0 < at("line")?.0);
+                assert!(at("line")?.0 < at("word")?.0 && at("word")?.0 < recite);
+                let (menu, y) = at("picker")?;
+                assert!(at("next")?.0 < menu && menu < at("previous")?.0);
+                assert!(y < bottom && bottom - y <= 64.);
+                assert!(at("toggle")?.0 > menu);
+                tap(&mut rt, "picker", 0.01)?;
+                assert!(rt.state.screen == Screen::Picker);
+            }
         }
         Ok(())
     }

@@ -52,13 +52,12 @@ impl Reader {
             return Gesture::Handled;
         }
         let target = neighbor(self.page.number, drag.dx, drag.dy);
+        // Rune snaps drag moves by default, including a release batched in
+        // the same frame. Only the settling track opts into motion below.
+        tx.animated();
         match drag.phase {
-            Phase::Down => {
-                tx.instant();
-                self.swipe = Swipe::Idle;
-            }
+            Phase::Down => self.swipe = Swipe::Idle,
             Phase::Move => {
-                tx.instant();
                 if let Some(page) = target {
                     let dx = drag.dx.clamp(-drag.w, drag.w);
                     if let Swipe::Dragging { dx: offset, next } = &mut self.swipe
@@ -73,7 +72,6 @@ impl Reader {
                 }
             }
             Phase::Up => {
-                tx.animated();
                 if let Some(page) = target.filter(|_| !drag.cancelled && drag.dx.abs() >= 32.) {
                     self.turn(page);
                 } else if let Swipe::Dragging { next, .. } = std::mem::take(&mut self.swipe) {
@@ -152,12 +150,18 @@ impl Swipe {
             .transition(Transition::none())
             .offset(x, 0.)
             .child(pages);
-        if !matches!(self, Self::Returning(_) | Self::Turning(_)) {
-            return track;
-        }
+        // Keep direct dragging instant. A turn travels farther than a short
+        // return, so give it more time and ease gently into the final position.
+        let motion = match self {
+            Self::Turning(_) => Curve::tween(0.38, Easing::cubic(0.28, 0.36, 0.34, 1.)),
+            Self::Returning(_) => Curve::tween(0.28, Easing::EASE_OUT),
+            Self::Idle | Self::Dragging { .. } => return track,
+            #[cfg(target_arch = "wasm32")]
+            Self::Fetching { .. } => return track,
+        };
         track
             .animated_changes()
-            .offset_motion(Curve::tween(0.19, Easing::EASE_OUT).completion(1))
+            .offset_motion(motion.completion(1))
             .on_anim_complete(|s: &mut Reader, _, finished, tx| {
                 if finished && matches!(s.swipe, Swipe::Returning(_) | Swipe::Turning(_)) {
                     tx.instant();
