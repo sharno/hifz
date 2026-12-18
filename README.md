@@ -37,7 +37,7 @@ Recognition is fallible. A word without a warning can still be incorrect. Hifz s
 
 Open **Settings** from the chapter list to see your version. On Android, iOS, macOS, Windows and Linux, only **Check for updates** contacts GitHub. If a newer build is available, tap **Download** to open the matching file in your browser. The iOS device package needs signing and provisioning before installation.
 
-The web app checks and saves verified updates in the background. Choose **Settings → Check for updates** to check manually. Tap **Apply & reload** when ready, or close all Hifz tabs and reopen the app.
+The web app deploys from every push to `main`, so it has no version number. Settings shows the commit it was built from. It checks and saves verified updates in the background. Choose **Settings → Check for updates** to check manually. Tap **Apply & reload** when ready, or close all Hifz tabs and reopen the app.
 
 ## Web
 

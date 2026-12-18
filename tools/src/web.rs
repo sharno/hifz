@@ -58,19 +58,16 @@ fn write_index(name: &str, mut files: Vec<Asset>) -> Result<()> {
     Ok(())
 }
 
-/// The root package version, shown in Settings and compared by the update check.
-fn version() -> Result<String> {
-    let manifest = fs::read_to_string("Cargo.toml")?;
-    let package = manifest.split("[package]").nth(1).context("root package")?;
-    let line = package
-        .lines()
-        .find(|line| line.starts_with("version = "))
-        .context("package version")?;
-    Ok(line
-        .trim_start_matches("version = ")
-        .trim_matches('"')
-        .to_owned())
+/// The commit the web app is built from, shown in Settings. The web deploys
+/// from every push to main, so it has no release version of its own.
+fn commit() -> Result<String> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--short=7", "HEAD"])
+        .output()?;
+    ensure!(output.status.success(), "git rev-parse failed");
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
+
 
 pub fn build() -> Result<()> {
     let site = Path::new("build/site");
@@ -134,7 +131,7 @@ pub fn build() -> Result<()> {
             "build",
             "web/main.ts",
             "--define",
-            &format!("VERSION={}", serde_json::to_string(&version()?)?),
+            &format!("COMMIT={}", serde_json::to_string(&commit()?)?),
             "--target",
             "browser",
             "--minify",

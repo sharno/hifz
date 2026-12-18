@@ -359,7 +359,7 @@ export async function boot(report: Report) {
     }
   });
   const build = document.querySelector("#version bdi");
-  if (build) build.textContent = VERSION;
+  if (build) build.textContent = COMMIT;
 
   // Show the page first. Then fetch what a swipe needs, then the recitation files.
   requestAnimationFrame(() => {
@@ -369,4 +369,4 @@ export async function boot(report: Report) {
   });
 }
 
-declare const VERSION: string;
+declare const COMMIT: string;
