@@ -108,7 +108,7 @@ impl Updates {
         };
     }
 
-    pub(super) fn settings(&self, lang: Language) -> El {
+    pub(super) fn settings(&self, lang: Language, height: f32) -> El {
         let (en, ar) = match &self.status {
             Status::Idle => ("Tap to check GitHub", "اضغط للتحقّق من GitHub"),
             Status::Checking => ("Checking for updates…", "جارٍ البحث عن تحديثات…"),
@@ -205,7 +205,7 @@ impl Updates {
             .w_full()
             .h_full()
             .center()
-            .gap(18.)
+            .gap(((height - 225.) / 5.).clamp(2., 18.))
             .child(label(lang.pick("Settings", "الإعدادات"), 20., 600., PINE))
             .child(languages)
             .child(label(

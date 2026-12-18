@@ -10,7 +10,7 @@ If you installed the original v0.1.0 Android debug build, uninstall it once befo
 
 Hifz uses Arabic on Arabic-language devices and English elsewhere. Choose **Settings → العربية** or **الإعدادات → English** to change it. Hifz remembers your choice. The Qur’an text and opening words stay in Arabic. Search works in either language.
 
-1. Choose **Surahs**, **Juz** or **Rubʿ**, or tap **Continue** to return to your saved ayah. Surahs spanning several juz appear at the start of each part. Use the bottom field to search names, Arabic opening words, section numbers or pages. Tap the reader title to return to the list.
+1. Choose **Surahs**, **Juz** or **Rubʿ**, or tap **Continue** to return to your saved ayah. Surahs spanning several juz appear at the start of each part. Search by name, Arabic opening words, section number or page. Enter a page number and press **Enter** to open it. Tap the reader title or use Android Back to return to the list.
 2. Drag right for the next page or left for the previous page. The page follows your finger. Release a short drag to return to the current page. On shared pages, tap another surah to switch before starting.
 3. Tap **Recite** to hide the text and start listening. Recognized words appear in green. Red marks show possible errors. Check the ayah and word number below the page.
 4. Tap **Word**, **Line** or **Ayah** for a hint starting at the first gap, even if Hifz recognized later words. Hints appear in gold. A red word gets a gold underline when hinted. Use **Show** or **Hide** to toggle the full text.

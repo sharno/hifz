@@ -120,8 +120,15 @@ fn entry(section: &Section, chapter: &Chapter, number: u8, width: f32, lang: Lan
         .on_press(move |s: &mut Reader| s.open(page, Some(start)))
 }
 
-fn list(s: &Reader, width: f32, query: &str, lang: Language) -> El {
-    let page = query.parse::<u16>().ok().filter(|n| (1..=604).contains(n));
+fn page_number(query: &str) -> Option<Page> {
+    query
+        .parse::<u16>()
+        .ok()
+        .filter(|n| (1..=604).contains(n))
+        .map(Page)
+}
+
+fn list(s: &Reader, width: f32, query: &str, lang: Language, compact: bool) -> El {
     let items = s
         .sections
         .iter()
@@ -137,7 +144,7 @@ fn list(s: &Reader, width: f32, query: &str, lang: Language) -> El {
         })
         .collect::<Vec<_>>();
     let rows = col().w_full().gap(5.);
-    let rows = if let Some(n) = page {
+    let rows = if let Some(Page(n)) = page_number(query) {
         rows.child(
             button(
                 "jump",
@@ -148,7 +155,7 @@ fn list(s: &Reader, width: f32, query: &str, lang: Language) -> El {
             .fill(Color::srgb(0xe1ece4)),
         )
     } else if items.is_empty() {
-        rows.child(el().h(90.).w_full().center().child(label(
+        rows.child(el().h(44.).w_full().center().child(label(
             lang.pick("No matches", "لا توجد نتائج"),
             16.,
             500.,
@@ -161,7 +168,7 @@ fn list(s: &Reader, width: f32, query: &str, lang: Language) -> El {
         .chunk_by(|a, b| a.0.juz == b.0.juz)
         .fold(rows, |rows, group| {
             let rows = match (s.tab, group.first()) {
-                (Tab::Surahs | Tab::Rub, Some((section, _, _))) => rows.child(
+                (Tab::Surahs | Tab::Rub, Some((section, _, _))) if !compact => rows.child(
                     row()
                         .h(30.)
                         .gap(12.)
@@ -184,8 +191,15 @@ fn list(s: &Reader, width: f32, query: &str, lang: Language) -> El {
         })
 }
 
-pub(super) fn picker(s: &Reader, width: f32, lang: Language) -> El {
+pub(super) fn picker(
+    s: &Reader,
+    width: f32,
+    height: f32,
+    keyboard_open: bool,
+    lang: Language,
+) -> El {
     let query = normalize(&s.query.text);
+    let side_search = keyboard_open && height < 150. && width >= 440.;
     let search = text_input(&s.query, TextStyle::new(14., 400.))
         .key("query")
         .label(lang.pick(
@@ -206,15 +220,29 @@ pub(super) fn picker(s: &Reader, width: f32, lang: Language) -> El {
         .radius(15.)
         .fill(Color::WHITE)
         .color(Color::srgb(INK))
-        .on_edit(|s: &mut Reader| &mut s.query);
-    let bar = row().center_y().gap(6.).w_full().child(search);
+        .on_edit(|s: &mut Reader| &mut s.query)
+        .on_submit(|s: &mut Reader, tx| {
+            tx.blur();
+            if let Some(page) = page_number(&normalize(&s.query.text)) {
+                s.open(page, None);
+            }
+        });
+    // Keep the field's keyed path stable when the keyboard changes the layout.
+    let bar = row().key("search-bar").center_y().gap(6.).child(search);
     let bar = if s.query.text.is_empty() {
         bar
     } else {
         bar.child(
-            button("clear", "×", |s| s.query.clear())
-                .w(40.)
-                .label(lang.pick("Clear search", "مسح البحث")),
+            el().key("clear")
+                .role("button")
+                .size(44., 48.)
+                .center()
+                .label(lang.pick("Clear search", "مسح البحث"))
+                .child(label("×", 20., 500., PINE))
+                .on_press(|s: &mut Reader, tx: &mut Tx| {
+                    s.query.clear();
+                    tx.focus("query", true);
+                }),
         )
     };
     let tabs = [Tab::Surahs, Tab::Juz, Tab::Rub].into_iter().fold(
@@ -312,26 +340,50 @@ pub(super) fn picker(s: &Reader, width: f32, lang: Language) -> El {
                 600.,
                 PINE,
             ))
-            .on_press(|s: &mut Reader| {
-                s.query.clear();
-                s.screen = Screen::Reader;
-            }),
+            .on_press(Reader::resume),
     );
-    col()
+    let field_width = (width * 0.43).min(285.);
+    let list_width = if side_search {
+        width - field_width - 8.
+    } else {
+        width
+    };
+    let results = col()
+        .key(format!("list-{}-{query}", s.tab.title()))
+        .grow(1.)
+        .shrink()
+        .scroll(ScrollSpec::default())
+        .child(list(s, list_width, &query, lang, height < 220.));
+    if side_search {
+        return row()
+            .w_full()
+            .h_full()
+            .gap(8.)
+            .center_y()
+            .child(results.h_full().w(list_width))
+            .child(bar.w(field_width));
+    }
+    let body = col()
         .w_full()
         .h_full()
-        .gap(10.)
-        .pt(if cfg!(target_os = "macos") { 22. } else { 0. })
-        .child(header)
-        .child(tabs)
-        .child(
-            col()
-                .key(format!("list-{}-{query}", s.tab.title()))
+        .gap(if height < 340. { 6. } else { 10. })
+        .pt(if cfg!(target_os = "macos") { 22. } else { 0. });
+    let body = if keyboard_open && height < 220. {
+        body
+    } else if height < 340. && width >= 480. {
+        let left = width * 0.56;
+        body.child(
+            row()
                 .w_full()
-                .grow(1.)
-                .shrink()
-                .scroll(ScrollSpec::default())
-                .child(list(s, width, &query, lang)),
+                .gap(6.)
+                .center_y()
+                .child(header.w(left))
+                .child(tabs.w(width - left - 6.)),
         )
-        .child(bar)
+    } else if keyboard_open && height < 305. {
+        body.child(tabs)
+    } else {
+        body.child(header).child(tabs)
+    };
+    body.child(results.w_full()).child(bar.w_full())
 }

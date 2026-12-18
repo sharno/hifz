@@ -85,6 +85,11 @@ impl Reader {
         self.swipe = Swipe::Idle;
         self.screen = Screen::Picker;
     }
+    fn resume(&mut self) {
+        // Clearing just the text preserves focus and reopens the keyboard on Back.
+        self.query = TextEdit::new("");
+        self.screen = Screen::Reader;
+    }
     fn open(&mut self, page: Page, verse: Option<Verse>) {
         if self.take.active() || !(1..=604).contains(&page.0) {
             return;
@@ -96,8 +101,7 @@ impl Reader {
             crate::web::fetch_page(page.0);
             return;
         }
-        self.screen = Screen::Reader;
-        self.query.clear();
+        self.resume();
         match self.replace_sheet(page, verse) {
             Ok(()) => {
                 self.progress = Progress::default();
@@ -418,6 +422,7 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
             button("next", "‹", move |s| s.turn(Page(n + 1)))
                 .label(lang.pick("Next page", "الصفحة التالية"))
                 .w(48.)
+                .opacity(if n == 604 { 0.3 } else { 1. })
                 .disabled(finishing || n == 604),
         )
         .child(title)
@@ -425,6 +430,7 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
             button("previous", "›", move |s| s.turn(Page(n - 1)))
                 .label(lang.pick("Previous page", "الصفحة السابقة"))
                 .w(48.)
+                .opacity(if n == 1 { 0.3 } else { 1. })
                 .disabled(finishing || n == 1),
         );
     let (en, ar, ink) = s.status();
@@ -503,6 +509,27 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
                 .child(label(lang.pick(mic, mic_ar), 15., 600., 0xffffff))
                 .on_press(Reader::recite),
         );
+    if width >= 460. && height < 460. && width > height {
+        let page_width = (height * 0.85).min(width - 268.);
+        return row()
+            .w_full()
+            .h_full()
+            .gap(12.)
+            .child(
+                el().size(page_width, height)
+                    .child(paper(s, page_width, height)),
+            )
+            .child(
+                col()
+                    .w(width - page_width - 12.)
+                    .h_full()
+                    .center()
+                    .gap(8.)
+                    .child(header)
+                    .child(controls)
+                    .child(actions),
+            );
+    }
     col()
         .w_full()
         .h_full()
@@ -520,12 +547,15 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
     let available = w - left - right - 24.;
     let width = available.min(720.);
     let margin = (available - width) / 2.;
+    let height = (h - top - bottom).max(1.);
     let lang = s.language.unwrap_or_else(|| Language::system(cx.locale()));
     let body = match s.screen {
-        Screen::Reader => reader(s, width, h - top - bottom, lang).key("reader-screen"),
-        Screen::Picker => picker(s, width, lang).key("menu-screen"),
+        Screen::Reader => reader(s, width, height, lang).key("reader-screen"),
+        Screen::Picker => {
+            picker(s, width, height, cx.keyboard_inset() > 0., lang).key("menu-screen")
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        Screen::Settings => s.updates.settings(lang).key("settings-screen"),
+        Screen::Settings => s.updates.settings(lang, height).key("settings-screen"),
         #[cfg(target_arch = "wasm32")]
         Screen::Loading(page, _) => el().w_full().h_full().center().child(label(
             format!(
@@ -558,10 +588,16 @@ fn shortcut(s: &mut Reader, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match (s.screen, &ev.key) {
         #[cfg(not(target_arch = "wasm32"))]
         (Screen::Settings, Key::Escape) => s.show_picker(),
-        (Screen::Picker, Key::Escape) => {
+        (Screen::Reader, Key::Escape) if s.take.active() => s.finish(AfterStop::Review),
+        (Screen::Reader, Key::Escape) => s.show_picker(),
+        (Screen::Picker, Key::Escape) if !s.query.text.is_empty() => {
             tx.blur();
             s.query.clear();
-            s.screen = Screen::Reader;
+        }
+        // Android sends Escape for system Back. Let it exit only from the root.
+        (Screen::Picker, Key::Escape) if !cfg!(target_os = "android") => {
+            tx.blur();
+            s.resume();
         }
         (Screen::Reader | Screen::Picker, Key::Command('f')) if !s.take.active() => {
             s.show_picker();
@@ -809,6 +845,49 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(t);
+        Ok(())
+    }
+
+    #[test]
+    fn small_screen_search_keeps_results_visible_and_back_dismisses_input() -> Result<()> {
+        for (size, inset) in [((320., 569.), 290.), ((568., 320.), 224.)] {
+            let state = Reader::new(Box::new(crate::Local), Page(1), Verse::first(Surah(1)))?;
+            let mut rt = Runtime::new(state, view, size, Env::new(false, 2.));
+            rt.on_key = Some(shortcut);
+            rt.frame(0.);
+            tap(&mut rt, "query", 0.01)?;
+            rt.set_keyboard_inset(inset);
+            rt.frame(0.);
+            let press = |rt: &mut Runtime<Reader>, key| {
+                rt.key(KeyEvent {
+                    key,
+                    mods: Default::default(),
+                });
+                rt.frame(0.01);
+            };
+            press(&mut rt, Key::Text("605".into()));
+            assert!(rt.find("jump").is_none());
+            tap(&mut rt, "clear", 0.01)?;
+            press(&mut rt, Key::Text("٦٠٤".into()));
+            let field = rt.find("query").context("search field")?;
+            let jump = rt.find("jump").context("page result")?;
+            assert!(field.1 + 24. <= size.1 - inset && jump.1 + 24. <= size.1 - inset);
+            assert!((field.0 - jump.0).abs() > 120. || (field.1 - jump.1).abs() > 48.);
+            press(&mut rt, Key::Enter);
+            rt.set_keyboard_inset(0.);
+            rt.frame(0.);
+            assert_eq!(rt.state.page.number, Page(604));
+            let elements = rt.elements();
+            let paper = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("paper"))
+                .context("paper")?;
+            assert!(paper.rect[3] > 240.);
+            press(&mut rt, Key::Escape);
+            assert!(rt.state.screen == Screen::Picker);
+            assert!(rt.state.query.text.is_empty() && !rt.state.query.focused);
+            assert!(rt.find("resume").is_some());
+        }
         Ok(())
     }
 
