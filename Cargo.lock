@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "hifz"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "book",
@@ -430,7 +430,6 @@ dependencies = [
  "tiny-skia",
  "ttf-parser",
  "ureq",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1252,14 +1251,12 @@ name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6#7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6"
 dependencies = [
- "js-sys",
  "procwatch",
  "rune-core",
  "rune-deflate",
  "rune-objc",
  "rune-vector",
  "rune-win32",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1486,7 +1483,6 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6#7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6"
 dependencies = [
  "rune-core",
- "rune-deflate",
 ]
 
 [[package]]
@@ -1510,7 +1506,6 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1528,7 +1523,6 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1537,7 +1531,6 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6#7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6"
 dependencies = [
  "bytemuck",
- "js-sys",
  "libc",
  "procwatch",
  "rune-core",
@@ -1551,8 +1544,6 @@ dependencies = [
  "rune-text-fonts",
  "rune-text-types",
  "rune-win32",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
@@ -1560,12 +1551,10 @@ name = "rune-text-types"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6#7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6"
 dependencies = [
- "js-sys",
  "rune-core",
  "rune-motion",
  "rune-objc",
  "rune-unicode",
- "wasm-bindgen",
 ]
 
 [[package]]

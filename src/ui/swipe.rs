@@ -5,10 +5,6 @@ use rune::{AnimExt, Curve, Drag, Easing, Transition};
 pub(super) enum Swipe {
     #[default]
     Idle,
-    #[cfg(target_arch = "wasm32")]
-    Fetching {
-        dx: f32,
-    },
     Dragging {
         dx: f32,
         next: Box<Sheet>,
@@ -85,12 +81,6 @@ impl Reader {
     }
 
     fn preview(&self, page: Page, dx: f32) -> Swipe {
-        #[cfg(target_arch = "wasm32")]
-        if !crate::web::ready(page.0) {
-            // The neighboring font can still be in flight on a slow connection.
-            // Keep the current page attached to the finger while it downloads.
-            return Swipe::Fetching { dx };
-        }
         match Sheet::load(self.host.as_ref(), page, None, self.display) {
             Ok(next) => Swipe::Dragging {
                 dx,
@@ -122,8 +112,6 @@ impl Swipe {
         let strip = el().size(width, height).instant_changes();
         let (x, pages) = match self {
             Self::Idle => (0., strip.child(panel(current, 0.))),
-            #[cfg(target_arch = "wasm32")]
-            Self::Fetching { dx } => (*dx, strip.child(panel(current, 0.))),
             Self::Dragging { dx, next } => (
                 *dx,
                 strip
@@ -156,8 +144,6 @@ impl Swipe {
             Self::Turning(_) => Curve::tween(0.38, Easing::cubic(0.28, 0.36, 0.34, 1.)),
             Self::Returning(_) => Curve::tween(0.28, Easing::EASE_OUT),
             Self::Idle | Self::Dragging { .. } => return track,
-            #[cfg(target_arch = "wasm32")]
-            Self::Fetching { .. } => return track,
         };
         track
             .animated_changes()

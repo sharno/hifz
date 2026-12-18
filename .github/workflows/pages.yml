@@ -35,13 +35,9 @@ jobs:
       - name: Build the browser app and local model assets
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
-        run: |
-          rustup target add wasm32-unknown-unknown
-          pkg=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
-          curl --retry 3 -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$pkg.tar.gz" -o bindgen.tar.gz
-          echo '9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  bindgen.tar.gz' | sha256sum -c
-          tar -xzf bindgen.tar.gz "$pkg/wasm-bindgen"
-          PATH="$PWD/$pkg:$PATH" cargo run --locked -p xtask -- web
+        run: cargo run --locked -p xtask -- web
+      - name: Check the reading rules against the native ones
+        run: bun run --cwd web test:elm
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: build/site

@@ -42,13 +42,11 @@ impl Language {
         self.pick(&chapter.name, &chapter.arabic)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn saved() -> Option<Self> {
         let dirs = rune::dirs::AppDirs::new("com.sharno.hifz")?;
         Self::parse(&std::fs::read_to_string(dirs.config().join("language")).ok()?)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn save(self) -> anyhow::Result<()> {
         use anyhow::Context;
         let dirs =

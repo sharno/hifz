@@ -14,13 +14,13 @@ test.beforeEach(async ({page}) => {
 });
 
 async function expectReader(page: Page) {
-  await expect(page.locator("canvas").first()).toBeVisible();
+  await expect(page.locator(".app")).toBeVisible();
   await expect(page.locator("#startup")).toHaveCount(0);
 }
 
-test("keeps the splash over the canvas until Rune presents the first frame", async ({page}) => {
+test("keeps the splash over the app until the first frame", async ({page}) => {
   await page.addInitScript(() => {
-    window.addEventListener("runepresent", () => {
+    window.addEventListener("hifzpresent", () => {
       const splash = document.getElementById("startup");
       if (splash && splash.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))) {
         document.documentElement.dataset.covered = "yes";
@@ -39,7 +39,7 @@ test("Arabic follows the device until a language is saved in Settings", async ({
   await page.goto(site);
   await expectReader(page);
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await page.touchscreen.tap(290, 32);
+  await page.getByRole("button", {name: "الإعدادات"}).click();
   await expect(page.getByRole("heading", {name: "الإعدادات"})).toBeVisible();
   await expect(page.getByRole("heading", {name: "Settings"})).toHaveCount(0);
   await page.getByRole("button", {name: "English"}).click();
@@ -48,13 +48,13 @@ test("Arabic follows the device until a language is saved in Settings", async ({
   await page.reload();
   await expectReader(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await page.touchscreen.tap(100, 32);
+  await page.getByRole("button", {name: "Settings"}).click();
   await expect(page.getByRole("button", {name: "العربية"})).toBeVisible();
 });
 
-test("retries a dropped script and reader download once", async ({page}) => {
-  await page.route("**/main.js?rev=*", route => route.abort(), {times:1});
-  await page.route("**/app_bg.wasm?rev=*", route => route.abort(), {times:1});
+test("retries a dropped script and first page once", async ({page}) => {
+  await page.route("**/main.js?rev=*", route => route.abort(), {times: 1});
+  await page.route("**/book/pages/1.json", route => route.abort(), {times: 1});
   await page.goto(site);
   await expectReader(page);
 });
@@ -64,14 +64,20 @@ test("a drag commits the adjacent page only on release", async ({page}) => {
   await page.goto(site);
   await expectReader(page);
   await Promise.all(files);
-  await page.touchscreen.tap(280, 32);
+  await page.getByRole("button", {name: /^Continue/}).click();
+  const where = page.locator(".navigation .where");
+  await expect(where).toContainText("Page 1");
   const bookmark = () => page.evaluate(() => localStorage.getItem("hifz.bookmark"));
-  await page.mouse.move(110, 401);
+  const box = await page.locator(".paper").boundingBox();
+  if (!box) throw new Error("Missing page");
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + 40, y);
   await page.mouse.down();
-  await page.mouse.move(250, 401, {steps: 8});
-  expect(await bookmark()).toBeNull();
+  await page.mouse.move(box.x + 200, y, {steps: 8});
+  expect(await bookmark() ?? "").not.toMatch(/^2:/);
   await page.mouse.up();
   await expect.poll(bookmark).toMatch(/^2:/);
+  await expect(where).toContainText("Page 2");
 });
 
 test("recovers via Retry after a persistent script failure", async ({page}) => {
@@ -84,12 +90,12 @@ test("recovers via Retry after a persistent script failure", async ({page}) => {
   await expectReader(page);
 });
 
-test("a stalled reader offers retry and can still finish", async ({page}) => {
+test("a stalled first page offers retry and can still finish", async ({page}) => {
   await page.clock.install();
   const pending = new Promise<Route>((resolve, reject) => {
-    page.route("**/app_bg.wasm?rev=*", resolve, {times: 1}).catch(reject);
+    page.route("**/book/pages/1.json", resolve, {times: 1}).catch(reject);
   });
-  await page.goto(site, {waitUntil:"commit"});
+  await page.goto(site, {waitUntil: "commit"});
   const download = await pending;
   await page.clock.fastForward(30000);
   await expect(page.getByRole("button", {name: /Retry/})).toBeVisible();
@@ -105,12 +111,12 @@ test("opens online even when the browser denies service worker access", async ({
   });
   await page.goto(site);
   await expectReader(page);
-  await page.touchscreen.tap(100, 32);
+  await page.getByRole("button", {name: "Settings"}).click();
   await expect(page.locator("#update-status")).toContainText("storage");
   await expect(page.locator("#update")).toBeHidden();
 });
 
-test("shows progress during first recitation and clears it on Stop", async ({page}) => {
+test("downloads recitation files after the page and shows them while reciting", async ({page}) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "mediaDevices", {
       value: {getUserMedia: async () => new MediaStream()},
@@ -121,13 +127,18 @@ test("shows progress during first recitation and clears it on Stop", async ({pag
   });
   await page.goto(site);
   await expectReader(page);
-  await page.touchscreen.tap(280, 32);
-  await page.touchscreen.tap(335, 805);
-  await expect(page.locator("#models")).toContainText("Reference");
-  await expect(page.locator("#models")).toContainText("100%");
-  await page.touchscreen.tap(335, 805);
-  await expect(page.locator("#models")).toHaveCount(0);
+  const files = page.getByRole("progressbar", {name: "Recitation files"});
+  await expect(files).toBeVisible();
+  await page.getByRole("button", {name: /^Continue/}).click();
+  await page.getByRole("button", {name: "Recite"}).click();
+  const controls = page.locator(".controls");
+  await expect(controls).toContainText(/Loading recitation files · \d+%/);
+  await page.getByRole("button", {name: "Stop"}).click();
+  await expect(controls).not.toContainText("Loading recitation files");
+  // Stopping a take keeps the shared download going.
+  await expect(files).toBeVisible();
   await (await pending).abort();
+  await expect(files).toHaveCount(0);
 });
 
 test("shows decoded bytes and speed only after a useful sample", () => {

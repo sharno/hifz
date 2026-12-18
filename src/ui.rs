@@ -9,7 +9,6 @@ pub(crate) use language::Language;
 mod picker;
 mod swipe;
 use swipe::Swipe;
-#[cfg(not(target_arch = "wasm32"))]
 mod updates;
 use anyhow::{Context, Result};
 use book::{Chapter, Location, Page, Section, Surah, Verse};
@@ -25,10 +24,7 @@ use rune::{
 enum Screen {
     Reader,
     Picker,
-    #[cfg(not(target_arch = "wasm32"))]
     Settings,
-    #[cfg(target_arch = "wasm32")]
-    Loading(Page, Option<Verse>),
 }
 
 pub struct Reader {
@@ -44,9 +40,6 @@ pub struct Reader {
     take: Take,
     progress: Progress,
     display: Display,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) update_ready: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     updates: updates::Updates,
 }
 
@@ -79,9 +72,6 @@ impl Reader {
             take: Take::Ready,
             progress: Progress::default(),
             display: Display::Read,
-            #[cfg(target_arch = "wasm32")]
-            update_ready: false,
-            #[cfg(not(target_arch = "wasm32"))]
             updates: updates::Updates::new(_app.handle()),
         })
     }
@@ -99,13 +89,6 @@ impl Reader {
     }
     fn open(&mut self, page: Page, verse: Option<Verse>) {
         if self.take.active() || !(1..=604).contains(&page.0) {
-            return;
-        }
-        #[cfg(target_arch = "wasm32")]
-        if !crate::web::ready(page.0) {
-            self.swipe = Swipe::Idle;
-            self.screen = Screen::Loading(page, verse);
-            crate::web::fetch_page(page.0);
             return;
         }
         self.resume();
@@ -131,16 +114,6 @@ impl Reader {
     fn redraw(&mut self) {
         if self.page.paint(&self.progress, self.display).is_err() {
             self.take = Take::Failed;
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn loaded(&mut self, success: bool) {
-        if let Screen::Loading(page, verse) = self.screen {
-            if success {
-                self.open(page, verse);
-            } else {
-                self.show_picker();
-            }
         }
     }
     fn toggle(&mut self) {
@@ -241,7 +214,6 @@ impl Reader {
 
 fn shortcut(s: &mut Reader, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match (s.screen, &ev.key) {
-        #[cfg(not(target_arch = "wasm32"))]
         (Screen::Settings, Key::Escape) => s.show_picker(),
         (Screen::Reader, Key::Escape) if s.take.active() => s.finish(AfterStop::Review),
         (Screen::Reader, Key::Escape) => s.show_picker(),
@@ -281,10 +253,7 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
     let mut spec = AppSpec::without_init("Hifz · حفظ", (560., 780.), view);
     spec.on_key = Some(shortcut);
     let app = App::new(spec);
-    #[cfg(not(target_arch = "wasm32"))]
     let language = Language::saved();
-    #[cfg(target_arch = "wasm32")]
-    let language = Language::parse(&crate::web::language());
     let state = Reader::load(host, page, verse, &app, language).context("opening the Mushaf")?;
     let app = app.with_state(state);
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "windows"))]

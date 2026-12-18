@@ -2,7 +2,7 @@
 
 [Open Hifz in your browser](https://sharno.github.io/hifz/) or get a native build from [GitHub Releases](https://github.com/sharno/hifz/releases). Practice Quran memorization from the 604-page Madina Mushaf (Uthmani script, Hafs).
 
-The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. Rust desktop, Android, Swift and browser hosts connect Rune to the microphone, Tilawa SDK, assets and bookmark storage. The native apps bundle the pages and models for offline use. The browser downloads pages on demand and fetches the models, about 70 MB, when you first recite. Hifz uses Tilawa's Full listener on every platform because it finds your place sooner than Lite. Audio stays on your device.
+The native apps share a [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking in Rust. Rust desktop, Android and Swift hosts connect Rune to the microphone, Tilawa SDK, assets and bookmark storage, and bundle the pages and models for offline use. The web app is written in Elm so it opens fast: it draws pages as SVG and ports the same reading rules, checked against the Rust tests. Hifz uses Tilawa's Full listener on every platform because it finds your place sooner than Lite. Audio stays on your device.
 
 If you installed the original v0.1.0 Android debug build, uninstall it once before switching to the release signing key. This clears your bookmark.
 
@@ -43,18 +43,17 @@ The web app checks and saves verified updates in the background. Choose **Settin
 
 Open [Hifz](https://sharno.github.io/hifz/) and choose **Settings → Install Hifz** in supported browsers. On iPhone or iPad, use **Share → Add to Home Screen** in Safari.
 
-Hifz caches pages as you read and loads neighboring pages for swiping. For the full Mushaf and recitation models, choose **Settings → Offline → Download** and keep the app open until it confirms offline access. You can pause and resume. Progress and speed use uncompressed file sizes. Browser storage can be cleared or evicted, so check the offline status before traveling.
+Hifz shows your page first, then loads neighboring pages for swiping. After that it downloads the recitation files, about 70 MB, in the background. A thin bar at the top shows progress. With Data Saver on, the download waits until you first recite. Hifz caches pages as you read. For the full Mushaf and recitation models, choose **Settings → Offline → Download** and keep the app open until it confirms offline access. You can pause and resume. Progress and speed use uncompressed file sizes. Browser storage can be cleared or evicted, so check the offline status before traveling.
 
 If startup stalls for 15 seconds, Hifz offers **Retry**. A slow download can still finish while you wait.
 
-With Rust, Bun and wasm-bindgen on your PATH, run the following from the repository root. Serve `build/site` over HTTPS or localhost for microphone access. The [Pages workflow](.github/workflows/pages.yml) deploys from main.
+With Rust and Bun on your PATH, run the following from the repository root. Serve `build/site` over HTTPS or localhost for microphone access. The [Pages workflow](.github/workflows/pages.yml) deploys from main.
 
 ```sh
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
 cargo run --locked -p xtask -- web
 bun run --cwd web playwright install chromium firefox webkit
 bun run --cwd web test
+bun run --cwd web test:elm
 ```
 
 ## Windows and Linux

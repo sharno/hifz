@@ -32,7 +32,6 @@
   #startup progress{width:min(270px,80vw);height:8px;accent-color:#10594d}
   #transfer{min-height:1.3em;font-size:13px;font-variant-numeric:tabular-nums;color:#536a62}
   #retry{max-width:250px}
-  #models{position:fixed;left:50%;top:44%;transform:translate(-50%,-50%);z-index:5;pointer-events:none;background:#faf8f1;color:#10594d;border:1px solid #d8e2db;border-radius:18px;padding:14px;text-align:center;width:min(270px,80vw);white-space:pre-line;font:14px/1.6 system-ui;font-variant-numeric:tabular-nums}
   #help{max-width:310px;font-size:14px;line-height:1.5;white-space:pre-line}
   :focus-visible{outline:2px solid #10594d}
   dialog{color:#192d29;background:#faf8f1;width:min(360px,calc(100vw - 76px));border:0;border-radius:24px;padding:22px;box-shadow:0 20px 80px #16332e38}
@@ -56,6 +55,87 @@
   #transfer{direction:ltr}
   dialog{max-height:calc(100dvh - 80px);overflow:auto}
   #note,#reason{white-space:pre-line;unicode-bidi:plaintext}
+  #app,.app{position:fixed;inset:0}
+  .app{display:flex;flex-direction:column;box-sizing:border-box;padding:calc(env(safe-area-inset-top) + 2px) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 6px) env(safe-area-inset-left);background:#faf8f1;color:#192d29;font:15px system-ui;-webkit-tap-highlight-color:transparent}
+  .app button{font:600 15px system-ui;color:#10594d;background:transparent;border:0;cursor:pointer;padding:0}
+  .app button:disabled{opacity:.35;cursor:default}
+  .files{position:fixed;top:0;left:0;right:0;height:3px;background:#d8e2db;z-index:20;pointer-events:none}
+  .files-fill{height:100%;background:#10594d;transition:width .2s}
+  .reader{flex:1;min-height:0;display:flex;flex-direction:column;width:100%;max-width:max(720px,calc(80vh + 380px));margin:0 auto}
+  .reader.side{flex-direction:row;gap:12px;max-width:none}
+  .paper-column{height:100%;display:flex;flex:none}
+  .side-controls{flex:1;display:flex;flex-direction:column;justify-content:flex-end;padding-inline-end:10px}
+  .paper{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+  .strip{position:absolute;inset:0;will-change:transform}
+  .panel{position:absolute;top:0;width:100%;height:100%;contain:strict}
+  .sheet{display:block;width:100%;height:100%}
+  .sheet .glyphs{font-kerning:none;pointer-events:none}
+  .toolbar{display:flex;flex-direction:column;padding:0 10px;flex:none}
+  .side .toolbar{padding:0}
+  .controls{display:flex;align-items:center;gap:6px;height:48px;padding:0 4px}
+  .controls.correction{background:#fbeae2;border-radius:12px}
+  .message{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;text-align:start;padding:0 6px}
+  .app button.message{height:48px;justify-content:center;font-weight:500}
+  .feedback,.headline{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .headline{font-weight:600;color:#ae382b}
+  .body{font-size:12px;font-weight:500;color:#192d29}
+  .calm{color:#5e716b}.good{color:#10594d}.warn{color:#945315}.bad{color:#ae382b}
+  .note{font-size:11px;font-weight:500;color:#5e716b}
+  .levels{display:flex;align-items:center;gap:7px;font-size:11px}
+  .meter{display:flex;align-items:center;gap:2px}
+  .bar{width:4px;border-radius:2px;background:#cbd7d1}
+  .bar.on{background:#10594d}
+  .low{font-weight:600;color:#945315}
+  .delay{font-weight:500;color:#5e716b;direction:inherit}
+  .delay.late{color:#945315}
+  .controls .small{width:62px;height:48px;flex:none;border-radius:16px}
+  .controls .close{width:44px;font-size:20px}
+  .navigation{display:flex;align-items:center;height:48px}
+  .navigation .turn{width:48px;height:48px;font-size:24px;border-radius:16px}
+  .navigation .title{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:48px;min-width:0}
+  .title .name{font-size:17px;white-space:nowrap}
+  .title .where{font-size:12px;font-weight:400;color:#5e716b;white-space:pre}
+  .actions{display:flex;align-items:center;gap:8px;height:48px}
+  .app .hint{flex:1;height:48px;border-radius:16px;background:#e5ede6}
+  .app .hint.nudge{background:#f3dfb4}
+  .app .recite{flex:1;height:48px;border-radius:24px;background:#10594d;color:#fff}
+  .app .recite.busy{background:#ae382b}
+  .loading-page{flex:1;display:grid;place-items:center;font-size:16px;font-weight:500;color:#10594d}
+  .picker{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;width:calc(100% - 24px);max-width:720px;margin:4px auto 0}
+  .header{display:flex;align-items:center;gap:10px;padding:0 5px}
+  .brand{font-size:20px;font-weight:700;color:#10594d}
+  .app .settings{width:82px;height:44px;border-radius:16px;background:#e5ede6}
+  .app .settings.update{background:#f6dfb0}
+  .app .resume{margin-inline-start:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:48px}
+  .resume .where{font-size:12px;font-weight:500;color:#5e716b}
+  .resume .name{font-size:13px;white-space:pre}
+  .tabs{display:flex;gap:4px;padding:4px;border-radius:16px;background:#e5ede6}
+  .app .tab{flex:1;height:44px;border-radius:13px;font-size:14px}
+  .app .tab.active{background:#10594d;color:#fff}
+  .results{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+  .list{display:flex;flex-direction:column;gap:5px}
+  .juz{display:flex;align-items:center;gap:12px;height:30px;padding:0 4px;font-size:12px;font-weight:700;color:#10594d}
+  .juz hr{flex:1;border:0;height:1px;margin:0;background:#dde2d7}
+  .app .entry{display:flex;align-items:center;gap:10px;padding:0 10px;height:62px;flex:none;border-radius:13px;background:#fffefa;width:100%;text-align:start}
+  .entry .number{width:34px;height:34px;border-radius:17px;background:#e9f1eb;display:grid;place-items:center;font-size:13px;flex:none}
+  .entry .text{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+  .entry .top{display:flex;align-items:center;gap:8px}
+  .entry .name{font-size:16px;color:#192d29}
+  .entry .subtitle{margin-inline-start:auto;font-size:12px;font-weight:400;color:#5e716b;white-space:nowrap}
+  .entry .opening{font-size:16px;font-weight:400;color:#10594d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+  .app .jump{height:48px;border-radius:16px;background:#e1ece4;flex:none}
+  .empty{height:44px;display:grid;place-items:center;font-size:16px;font-weight:500;color:#5e716b}
+  .search{display:flex;gap:6px;align-items:center;margin:0}
+  .search input{flex:1;min-width:0;height:50px;box-sizing:border-box;padding:12px;border-radius:15px;border:0;background:#fff;color:#192d29;font:16px system-ui}
+  .search input::-webkit-search-cancel-button{display:none}
+  .app .clear{width:44px;height:48px;font-size:20px;font-weight:500}
+  .app:lang(ar) .feedback,.app:lang(ar) .headline{font-size:15px}
+  .app:lang(ar) .body{font-size:13px}
+  .app:lang(ar) .tab{font-size:16px}
+  .app:lang(ar) .entry .name{font-size:18px}
+  .app:lang(ar) .entry .subtitle,.app:lang(ar) .juz,.app:lang(ar) .resume .where{font-size:14px}
+  .broken{display:grid;place-content:center;gap:8px;height:100%;text-align:center;color:#ae382b}
+  @media (max-width:359px){.title .name{font-size:15px}.entry .name{font-size:14px}.resume .name{font-size:11px}}
 </style>
 <main id="startup">
   <img src="./HifzMark.svg" alt="" width="80" height="80">
@@ -67,6 +147,7 @@
   <button id="retry" hidden><span lang="en">Retry</span><span lang="ar">إعادة المحاولة</span></button>
   <noscript>Enable JavaScript to open Hifz. · فعّل جافاسكريبت لفتح حفظ.</noscript>
 </main>
+<div id="app"></div>
 <dialog id="offline" aria-labelledby="title">
   <header><h2 id="title"><span lang="en">Settings</span><span lang="ar">الإعدادات</span></h2><button id="close">×</button></header>
   <button id="language"></button>
@@ -119,10 +200,8 @@
     offerRetry(local("Check your connection or open this link in your browser.", "تحقّق من الاتصال أو افتح الرابط في متصفّحك."));
   }
   report();
-  window.addEventListener("runepanic", failed, {once:true});
-  window.addEventListener("runepresent", () => {
+  window.addEventListener("hifzpresent", () => {
     clearTimeout(timer);
-    window.removeEventListener("runepanic", failed);
     splash.remove();
   }, {once:true});
   const bundle = "./main.js?rev=MAIN_SHA256";

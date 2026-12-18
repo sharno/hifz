@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "playwright test --browser=all --output=../build/web-tests"
+    "test": "playwright test --browser=all --output=../build/web-tests",
+    "test:elm": "elm-test --compiler ./node_modules/.bin/elm"
   },
   "dependencies": {
     "@tilawa/core": "2.5.1",
@@ -12,6 +13,9 @@
   "devDependencies": {
     "@playwright/test": "1.66.0",
     "@types/node": "26.6.12",
+    "elm": "0.19.1-6",
+    "elm-format": "0.8.8",
+    "elm-test": "0.19.1-revision16",
     "typescript": "5.9.3"
   }
 }

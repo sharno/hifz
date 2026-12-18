@@ -255,19 +255,7 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
         Screen::Picker => {
             picker(s, width, height, cx.keyboard_inset() > 0., lang).key("menu-screen")
         }
-        #[cfg(not(target_arch = "wasm32"))]
         Screen::Settings => s.updates.settings(lang, height).key("settings-screen"),
-        #[cfg(target_arch = "wasm32")]
-        Screen::Loading(page, _) => el().w_full().h_full().center().child(label(
-            format!(
-                "{} {}…",
-                lang.pick("Loading page", "جارٍ تحميل الصفحة"),
-                page.0
-            ),
-            16.,
-            500.,
-            PINE,
-        )),
     };
     col()
         // Rune otherwise keeps the outgoing screen and scroll rows mounted

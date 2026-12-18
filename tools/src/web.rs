@@ -58,6 +58,20 @@ fn write_index(name: &str, mut files: Vec<Asset>) -> Result<()> {
     Ok(())
 }
 
+/// The root package version, shown in Settings and compared by the update check.
+fn version() -> Result<String> {
+    let manifest = fs::read_to_string("Cargo.toml")?;
+    let package = manifest.split("[package]").nth(1).context("root package")?;
+    let line = package
+        .lines()
+        .find(|line| line.starts_with("version = "))
+        .context("package version")?;
+    Ok(line
+        .trim_start_matches("version = ")
+        .trim_matches('"')
+        .to_owned())
+}
+
 pub fn build() -> Result<()> {
     let site = Path::new("build/site");
     // Stale bundles would otherwise be included in the download list.
@@ -66,42 +80,12 @@ pub fn build() -> Result<()> {
     }
     super::prepare_assets(Some(site))?;
     copy_files(Path::new("src/main/assets/notices"), &site.join("notices"))?;
-    copy_files(&super::rune_path()?.join("assets/web"), site)?;
     fs::copy("macos/HifzMark.svg", site.join("HifzMark.svg"))?;
     fs::copy(
         "web/manifest.webmanifest",
         site.join("manifest.webmanifest"),
     )?;
     copy_files(Path::new("web/icons"), &site.join("icons"))?;
-
-    // Keep bindgen's declarations and snippets out of the published directory.
-    // Bun resolves the generated imports and bundles them into the browser entry.
-    run(
-        "cargo",
-        &[
-            "build",
-            "--locked",
-            "--release",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--lib",
-            "--target-dir",
-            "target/web",
-        ],
-    )?;
-    run(
-        "wasm-bindgen",
-        &[
-            "--target",
-            "web",
-            "--out-dir",
-            "build/web",
-            "--out-name",
-            "app",
-            "target/web/wasm32-unknown-unknown/release/hifz.wasm",
-        ],
-    )?;
-    fs::copy("build/web/app_bg.wasm", site.join("app_bg.wasm"))?;
     run("bun", &["install", "--cwd", "web", "--frozen-lockfile"])?;
     let ort = Path::new("web/node_modules/onnxruntime-web/dist");
     fs::create_dir_all(site.join("ort"))?;
@@ -118,25 +102,43 @@ pub fn build() -> Result<()> {
                 .any(|prefix| f.path.starts_with(prefix))
         });
     write_index("offline", offline)?;
-    // Use the decoded size for progress and pin both boot requests to this build.
-    // Pages may cache compressed JS and Wasm independently across deployments.
-    let wasm = shell
-        .iter()
-        .find(|a| a.path == "app_bg.wasm")
-        .context("reader asset")?;
+
+    let status = Command::new("node_modules/.bin/elm")
+        .args([
+            "make",
+            "src/Main.elm",
+            "--optimize",
+            "--output",
+            "../build/web/elm.js",
+        ])
+        .current_dir("web")
+        .status()?;
+    ensure!(status.success(), "elm make failed with {status}");
+    // Elm's bundle assigns its global through `this`, which is undefined in an ES module.
+    let elm = fs::read_to_string("build/web/elm.js")?;
+    let end = elm.rfind("}(this));").context("Elm bundle footer")?;
+    fs::write(
+        "build/web/elm.js",
+        format!("{}}}(globalThis));\n", &elm[..end]),
+    )?;
+
     run("bun", &["run", "--cwd", "web", "tsc"])?;
+    // Split Tilawa into its own chunk so the reader opens before it downloads.
     run(
         "bun",
         &[
             "build",
             "web/main.ts",
             "--define",
-            &format!("READER={}", serde_json::to_string(wasm)?),
+            &format!("VERSION={}", serde_json::to_string(&version()?)?),
             "--target",
             "browser",
             "--minify",
-            "--outfile",
-            "build/site/main.js",
+            "--splitting",
+            "--outdir",
+            "build/site",
+            "--chunk-naming",
+            "chunks/[name]-[hash].[ext]",
         ],
     )?;
     let main = fs::read(site.join("main.js"))?;
@@ -153,6 +155,7 @@ pub fn build() -> Result<()> {
             sha256: format!("{:x}", Sha256::digest(data)),
         });
     }
+    shell.extend(catalog(site, &site.join("chunks"))?);
     write_index("shell", shell)?;
     run(
         "bun",

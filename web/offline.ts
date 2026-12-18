@@ -1,7 +1,6 @@
 import { cacheName, key, offline, type Asset } from "./cache";
 import { transfer } from "./progress";
-import { update_ready } from "../build/web/app.js";
-import { local, languageControl, type Translation } from "./language";
+import { language, local, languageControl, type Translation } from "./language";
 
 // In a restricted webview even reading navigator.serviceWorker can throw.
 function serviceWorker(): ServiceWorkerContainer | undefined {
@@ -60,7 +59,12 @@ const statuses = {
 } satisfies Record<string, Translation>;
 type Update = keyof typeof statuses;
 
-function updateControls(unavailable: () => void, refresh: () => void) {
+export type Host = Readonly<{
+  updateReady(ready: boolean): void;
+  languageChanged(code: string): void;
+}>;
+
+function updateControls(host: Host, unavailable: () => void, refresh: () => void) {
   const button = element("update", HTMLButtonElement);
   const note = element("update-status", HTMLElement);
   let state: Update = "checking";
@@ -68,7 +72,7 @@ function updateControls(unavailable: () => void, refresh: () => void) {
   function display(next: Update) {
     state = next;
     const ready = next === "ready";
-    update_ready(ready);
+    host.updateReady(ready);
     note.textContent = ready && saving
       ? local("Pause the offline download to apply.", "أوقف التنزيل مؤقتًا لتطبيق التحديث.")
       : local(...statuses[next]);
@@ -128,7 +132,7 @@ function updateControls(unavailable: () => void, refresh: () => void) {
     refresh();
   }
   // Don't compete with the first page by precaching the entire shell during startup.
-  window.addEventListener("runepresent", () => {
+  window.addEventListener("hifzpresent", () => {
     void connect().catch(() => {
       display("unavailable");
       unavailable();
@@ -143,7 +147,7 @@ function updateControls(unavailable: () => void, refresh: () => void) {
   };
 }
 
-export function offlineControls() {
+export function offlineControls(host: Host) {
   const dialog = element("offline", HTMLDialogElement);
   const note = element("note", HTMLElement);
   const reason = element("reason", HTMLElement);
@@ -160,7 +164,7 @@ export function offlineControls() {
     | {kind: "idle"; remaining: number; message: Translation}
     | {kind: "saving"; task: AbortController};
   let state: State = {kind: "checking"};
-  const updates = updateControls(() => display({kind: "unavailable"}), () => void refresh());
+  const updates = updateControls(host, () => display({kind: "unavailable"}), () => void refresh());
 
   function display(next: State) {
     state = next;
@@ -255,7 +259,10 @@ export function offlineControls() {
     updates.render();
     display(state);
   }
-  languageControl(element("language", HTMLButtonElement), render);
+  languageControl(element("language", HTMLButtonElement), () => {
+    host.languageChanged(language());
+    render();
+  });
   return (error?: Translation) => {
     message = error;
     reason.hidden = !error;

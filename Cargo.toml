@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "hifz"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 publish = false
 
@@ -26,8 +26,6 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4e
 rune-text = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6", default-features = false, features = ["woff2","text-full"] }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 ttf-parser = "0.25"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
 semver = "1"
 
@@ -48,10 +46,6 @@ opt-level = 2
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6", default-features = false, features = ["metal-backend", "metal-wgsl-compiler"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6", default-features = false, features = ["web-browser", "cpu-boot"] }
-wasm-bindgen = "0.2.130"
 
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6", default-features = false, features = ["cpu-boot", "x11", "wayland-csd-frame", "wayland-csd-title"] }

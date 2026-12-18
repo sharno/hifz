@@ -285,9 +285,6 @@ pub(super) fn picker(
             .w_full()
             .px(5.)
             .child(label(lang.pick("Hifz", "حفظ"), 20., 700., PINE));
-    #[cfg(target_arch = "wasm32")]
-    let update = s.update_ready;
-    #[cfg(not(target_arch = "wasm32"))]
     let update = s.updates.available();
     let (en, ar) = if update {
         ("Update", "تحديث")
@@ -295,13 +292,8 @@ pub(super) fn picker(
         ("Settings", "الإعدادات")
     };
     let header = header.child(el().w(10.)).child(
-        button("settings", lang.pick(en, ar), |_s| {
-            #[cfg(target_arch = "wasm32")]
-            crate::web::open_settings();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                _s.screen = Screen::Settings;
-            }
+        button("settings", lang.pick(en, ar), |s| {
+            s.screen = Screen::Settings
         })
         .w(82.)
         .h(44.)
