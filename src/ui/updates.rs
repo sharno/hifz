@@ -108,7 +108,7 @@ impl Updates {
         };
     }
 
-    pub(super) fn settings(&self) -> El {
+    pub(super) fn settings(&self, lang: Language) -> El {
         let (en, ar) = match &self.status {
             Status::Idle => ("Tap to check GitHub", "اضغط للتحقّق من GitHub"),
             Status::Checking => ("Checking for updates…", "جارٍ البحث عن تحديثات…"),
@@ -129,12 +129,16 @@ impl Updates {
                 let url = format!(
                     "https://github.com/sharno/hifz/releases/download/v{version}/{PACKAGE}"
                 );
-                let title = format!("Download {version} · {megabytes} MB");
+                let title = format!(
+                    "{} {version} · {megabytes} {}",
+                    lang.pick("Download", "تنزيل"),
+                    lang.pick("MB", "م.ب")
+                );
                 el().key("download-update")
                     .role("button")
-                    .label(format!("{title} · تنزيل التحديث"))
+                    .label(title.clone())
                     .center()
-                    .child(stacked(&title, "تنزيل التحديث", 15., 0xffffff))
+                    .child(label(title, 15., 600., 0xffffff))
                     .on_press(move |s: &mut Reader, tx: &mut Tx| {
                         if tx
                             .open_url_then(&url, |s: &mut Reader, result, _| {
@@ -156,28 +160,64 @@ impl Updates {
             | Status::BrowserFailed => el()
                 .key("check-updates")
                 .role("button")
-                .label("Check for updates · البحث عن تحديثات")
+                .label(lang.pick("Check for updates", "البحث عن تحديثات"))
                 .center()
-                .child(stacked(
-                    "Check for updates",
-                    "البحث عن تحديثات",
+                .child(label(
+                    lang.pick("Check for updates", "البحث عن تحديثات"),
                     15.,
+                    600.,
                     0xffffff,
                 ))
                 .disabled(self.status == Status::Checking)
                 .on_press(|s: &mut Reader| s.updates.request()),
         };
+        let languages = [Language::English, Language::Arabic].into_iter().fold(
+            row().dir(rune::Direction::Ltr).w_full().gap(6.),
+            |row, choice| {
+                let selected = choice == lang;
+                let title = choice.pick("English", "العربية");
+                row.child(
+                    el().key(choice.code())
+                        .lang(choice.code())
+                        .role("button")
+                        .label(title)
+                        .grow(1.)
+                        .h(48.)
+                        .radius(16.)
+                        .center()
+                        .fill(Color::srgb(if selected { PINE } else { 0xe5ede6 }))
+                        .child(label(
+                            title,
+                            16.,
+                            600.,
+                            if selected { 0xffffff } else { PINE },
+                        ))
+                        .on_press(move |s: &mut Reader| {
+                            s.language = Some(choice);
+                            if let Err(error) = choice.save() {
+                                eprintln!("Could not save language: {error}");
+                            }
+                        }),
+                )
+            },
+        );
         col()
             .w_full()
             .h_full()
             .center()
             .gap(18.)
-            .child(stacked("Settings", "الإعدادات", 20., PINE))
-            .child(label(format!("Hifz  {CURRENT}  ·  حفظ"), 16., 600., INK))
-            .child(stacked(en, ar, 14., MUTED))
-            .child(control.w_full().h(58.).radius(16.).fill(Color::srgb(PINE)))
+            .child(label(lang.pick("Settings", "الإعدادات"), 20., 600., PINE))
+            .child(languages)
+            .child(label(
+                format!("{}  {CURRENT}", lang.pick("Hifz", "حفظ")),
+                16.,
+                600.,
+                INK,
+            ))
+            .child(label(lang.pick(en, ar), 14., 500., MUTED))
+            .child(control.w_full().h(48.).radius(16.).fill(Color::srgb(PINE)))
             .child(
-                bilingual("back", "Back", "رجوع", |s| s.screen = Screen::Picker)
+                button("back", lang.pick("Back", "رجوع"), Reader::show_picker)
                     .w_full()
                     .fill(Color::srgb(0xe5ede6)),
             )

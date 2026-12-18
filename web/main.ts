@@ -4,12 +4,13 @@ import { MicrophoneError, memoryStorage, type MemorizationPassage, type LoadProg
 import { offlineControls, worker } from "./offline";
 import { transfer } from "./progress";
 import { key, type Asset } from "./cache";
+import { language, local } from "./language";
 
 declare const READER: Asset;
 type Report = (message: string, fraction?: number, detail?: string) => void;
 
 async function reader(report: Report, cache: RequestCache) {
-  const stage = "Loading the reader…\nجارٍ تحميل القارئ…";
+  const stage = local("Loading the reader…", "جارٍ تحميل القارئ…");
   report(stage);
   const started = performance.now();
   const response = await fetch(key(READER), {cache});
@@ -31,7 +32,7 @@ async function reader(report: Report, cache: RequestCache) {
         report(stage, loaded / READER.bytes, transfer(loaded, READER.bytes, now - started));
       }
     },
-    flush() { report("Preparing the reader…\nجارٍ تجهيز القارئ…"); },
+    flush() { report(local("Preparing the reader…", "جارٍ تجهيز القارئ…")); },
   }));
   await init({module_or_path: new Response(body, {headers: {"Content-Type": "application/wasm"}})});
 }
@@ -69,7 +70,7 @@ function lastPage(): readonly [number, number, number] {
 async function prepareEngine(signal: AbortSignal) {
   const output = document.createElement("output");
   output.id = "models";
-  output.textContent = "Loading recitation files…\nجارٍ تحميل ملفات التلاوة…";
+  output.textContent = local("Loading recitation files…", "جارٍ تحميل ملفات التلاوة…");
   document.body.append(output);
   const remove = () => output.remove();
   signal.addEventListener("abort", remove, {once: true});
@@ -80,8 +81,8 @@ async function prepareEngine(signal: AbortSignal) {
   function onProgress(event: LoadProgress) {
     if (event.stage === "warmup") {
       output.textContent = event.fraction === 1
-        ? "Preparing word checks…\nجارٍ تجهيز مراجعة الكلمات…"
-        : "Starting recitation engine…\nجارٍ تشغيل محرّك التلاوة…";
+        ? local("Preparing word checks…", "جارٍ تجهيز مراجعة الكلمات…")
+        : local("Starting recitation engine…", "جارٍ تشغيل محرّك التلاوة…");
       return;
     }
     files.set(event.stage, event);
@@ -89,7 +90,7 @@ async function prepareEngine(signal: AbortSignal) {
     if (now - updated < 200 && event.fraction < 1) return;
     updated = now;
     output.textContent = Array.from(files.values(), file => {
-      const label = file.stage === "model" ? "Model · النموذج" : "Reference · المرجع";
+      const label = file.stage === "model" ? local("Model", "النموذج") : local("Reference", "المرجع");
       return label + "\n" + transfer(file.loaded, file.total, file.fromCache ? 0 : now - started);
     }).join("\n");
   }
@@ -164,18 +165,33 @@ function recitation() {
 export async function boot(report: Report) {
   const openOffline = offlineControls();
   const saved = lastPage();
+  const pending = new Map<number, Promise<void>>();
+  const ready = (page: number) => pagePaths(page).every(path => assets.has(path));
+  function fetchPage(page: number) {
+    const request = pending.get(page) ?? load(pagePaths(page)).finally(() => pending.delete(page));
+    pending.set(page, request);
+    return request;
+  }
+  // A swipe needs the adjacent page's font and lines before the finger lifts.
+  function neighbors(page: number) {
+    for (const n of [page - 1, page + 1]) {
+      if (n >= 1 && n <= 604 && !ready(n)) void fetchPage(n).catch(() => {});
+    }
+  }
   Object.assign(globalThis, { hifz: {
     ...recitation(),
+    language,
     open_settings: openOffline,
     asset: (path: string) => assets.get(path),
-    ready: (page: number) => pagePaths(page).every(path => assets.has(path)),
+    ready,
     fetch_page(page: number) {
-      load(pagePaths(page)).then(() => loaded(true), () => {
+      fetchPage(page).then(() => loaded(true), () => {
         loaded(false);
-        openOffline(`Connect to open page ${page}. · اتصل بالإنترنت لفتح الصفحة ${page}.`);
+        openOffline([`Connect to open page ${page}.`, `اتصل بالإنترنت لفتح الصفحة ${page}.`]);
       });
     },
     bookmark(page: number, surah: number, ayah: number) {
+      neighbors(page);
       try { localStorage.setItem("hifz.bookmark", [page, surah, ayah].join(":")); }
       catch { /* Browsing still works without a persistent bookmark. */ }
     },
@@ -187,11 +203,12 @@ export async function boot(report: Report) {
       return [1, 1, 1] as const;
     }),
     reader(report, "default").catch(() => reader(report, "reload"))
-      .then(() => report("Opening the Mushaf…\nجارٍ فتح المصحف…")),
+      .then(() => report(local("Opening the Mushaf…", "جارٍ فتح المصحف…"))),
     load(["chapters.json", "sections.json", "titles.ttf", "basmala.ttf"]),
   ]);
-  report("Opening the library…\nجارٍ فتح الفهرس…");
-  const build = document.getElementById("version");
-  if (build) build.textContent = `Hifz ${version()}`;
+  report(local("Opening the library…", "جارٍ فتح الفهرس…"));
+  const build = document.querySelector("#version bdi");
+  if (build) build.textContent = version();
+  window.addEventListener("runepresent", () => neighbors(position[0]), {once: true});
   start(position[0], position[1], position[2]);
 }

@@ -10,6 +10,7 @@ extern "C" {
     pub fn ready(page: u16) -> bool;
     pub fn fetch_page(page: u16);
     pub fn open_settings();
+    pub fn language() -> String;
     fn bookmark(page: u16, surah: u8, ayah: u16);
     fn begin(surah: u8, first: u16, last: u16);
     fn stop();
@@ -59,6 +60,17 @@ pub fn start(page: u16, surah: u8, ayah: u16) -> Result<(), JsError> {
         .map_err(|_| JsError::new("Already running"))?;
     app.run();
     Ok(())
+}
+
+#[wasm_bindgen]
+pub fn set_language(code: &str) {
+    if let Some(language) = ui::Language::parse(code) {
+        APP.with(|slot| {
+            if let Some(app) = slot.get() {
+                app.update(move |s, _| s.language = Some(language))
+            }
+        });
+    }
 }
 
 #[wasm_bindgen]

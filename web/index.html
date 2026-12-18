@@ -9,6 +9,19 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icons/hifz_mark-180.png">
 <title>Hifz · حفظ القرآن الكريم</title>
+<script>
+  // Choose the splash language before first paint, even if the bundle fails.
+  const root = document.documentElement;
+  function initialLanguage() {
+    try {
+      const saved = localStorage.getItem("hifz.language");
+      if (saved === "ar" || saved === "en") return saved;
+    } catch { /* Private browsing may disable storage. */ }
+    return /^ar(-|$)/i.test(navigator.language) ? "ar" : "en";
+  }
+  root.lang = initialLanguage();
+  root.dir = root.lang === "ar" ? "rtl" : "ltr";
+</script>
 <link rel="icon" type="image/svg+xml" href="./HifzMark.svg">
 <style>
   html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:#faf8f1;color:#10594d;font:16px system-ui}
@@ -38,34 +51,37 @@
   #update:disabled{opacity:.65;cursor:default}
   #install-help{margin-bottom:0}
   #install{background:#e5ede6;color:#10594d;margin-top:10px}
-  dialog [lang=ar]{direction:rtl;display:block;font-size:1.08em;text-align:right}
+  html[lang=en] span[lang=ar], html[lang=ar] span[lang=en]{display:none}
+  #language{color:#10594d;background:#e5ede6;margin-top:14px}
+  #transfer{direction:ltr}
   dialog{max-height:calc(100dvh - 80px);overflow:auto}
   #note,#reason{white-space:pre-line;unicode-bidi:plaintext}
 </style>
 <main id="startup">
   <img src="./HifzMark.svg" alt="" width="80" height="80">
-  <strong>Hifz · حفظ</strong>
-  <span id="stage" role="status">Loading the app…<br>جارٍ تحميل التطبيق…</span>
+  <strong><span lang="en">Hifz</span><span lang="ar">حفظ</span></strong>
+  <span id="stage" role="status"><span lang="en">Loading the app…</span><span lang="ar">جارٍ تحميل التطبيق…</span></span>
   <progress id="reader-progress" aria-labelledby="stage"></progress>
   <span id="transfer"></span>
   <span id="help" role="alert"></span>
-  <button id="retry" hidden>Retry · إعادة المحاولة</button>
+  <button id="retry" hidden><span lang="en">Retry</span><span lang="ar">إعادة المحاولة</span></button>
   <noscript>Enable JavaScript to open Hifz. · فعّل جافاسكريبت لفتح حفظ.</noscript>
 </main>
 <dialog id="offline" aria-labelledby="title">
-  <header><h2 id="title">Settings · الإعدادات</h2><button id="close" aria-label="Close · إغلاق">×</button></header>
-  <h3 id="version">Hifz</h3>
-  <p id="update-status" role="status">Checking for updates… · جارٍ البحث عن تحديثات…</p>
-  <button id="update" disabled>Check for updates · البحث عن تحديثات</button>
-  <section><h3>Offline · بلا إنترنت</h3>
+  <header><h2 id="title"><span lang="en">Settings</span><span lang="ar">الإعدادات</span></h2><button id="close">×</button></header>
+  <button id="language"></button>
+  <h3 id="version"><span lang="en">Hifz</span><span lang="ar">حفظ</span> <bdi></bdi></h3>
+  <p id="update-status" role="status"></p>
+  <button id="update" disabled></button>
+  <section><h3><span lang="en">Offline</span><span lang="ar">بلا إنترنت</span></h3>
   <p id="reason" hidden></p>
-  <p>Pages you open are saved automatically. Download all 604 pages and both recitation models to practice anywhere.<span lang="ar">تُحفظ الصفحات التي تفتحها تلقائيًا. نزّل صفحات المصحف الـ٦٠٤ ونموذجي التلاوة للتسميع بلا إنترنت.</span></p>
-  <progress id="progress" aria-label="Offline download · تنزيل للاستخدام بلا إنترنت" hidden></progress>
+  <p><span lang="en">Pages are saved as you read. Download all 604 pages and both recitation models to practice anywhere.</span><span lang="ar">تُحفظ الصفحات التي تفتحها تلقائيًا. نزّل صفحات المصحف الـ٦٠٤ ونموذجي التلاوة للتسميع بلا إنترنت.</span></p>
+  <progress id="progress" hidden></progress>
   <p id="note" role="status"></p>
-  <button id="save" hidden>Download · تنزيل</button>
+  <button id="save" hidden></button>
   </section>
-  <button id="install" hidden>Install Hifz · تثبيت حفظ</button>
-  <p id="install-help">On iPhone or iPad, open Hifz in Safari and choose <b>Share → Add to Home Screen</b>.<span lang="ar">على آيفون أو آيباد، افتح حفظ في سفاري واختر <b>مشاركة ← إضافة إلى الشاشة الرئيسية</b>.</span></p>
+  <button id="install" hidden><span lang="en">Install Hifz</span><span lang="ar">تثبيت حفظ</span></button>
+  <p id="install-help"><span lang="en">On iPhone or iPad, open Hifz in Safari and choose <b>Share → Add to Home Screen</b>.</span><span lang="ar">على آيفون أو آيباد، افتح حفظ في سفاري واختر <b>مشاركة ← إضافة إلى الشاشة الرئيسية</b>.</span></p>
 </dialog>
 <script type="module">
   // Keep recovery in the document so it works even if the app bundle never arrives.
@@ -75,6 +91,7 @@
   const transfer = document.getElementById("transfer");
   const help = document.getElementById("help");
   const retry = document.getElementById("retry");
+  const local = (en, ar) => document.documentElement.lang === "ar" ? ar : en;
   retry.onclick = () => location.reload();
   let timer;
   function offerRetry(message) {
@@ -85,7 +102,7 @@
   function report(message, fraction, detail = "") {
     if (bar.hidden) return;
     clearTimeout(timer);
-    timer = setTimeout(() => offerRetry("Still waiting. Check your connection or retry.\nما زلنا ننتظر. تحقّق من الاتصال أو أعد المحاولة."), 15000);
+    timer = setTimeout(() => offerRetry(local("Still waiting. Check your connection or retry.", "ما زلنا ننتظر. تحقّق من الاتصال أو أعد المحاولة.")), 15000);
     help.textContent = "";
     retry.hidden = true;
     if (message && stage.textContent !== message) stage.textContent = message;
@@ -98,8 +115,8 @@
     clearTimeout(timer);
     bar.hidden = true;
     transfer.textContent = "";
-    stage.textContent = "Couldn’t open Hifz · تعذّر فتح حفظ";
-    offerRetry("Check your connection or open this link in your browser.\nتحقّق من الاتصال أو افتح الرابط في متصفّحك.");
+    stage.textContent = local("Couldn’t open Hifz", "تعذّر فتح حفظ");
+    offerRetry(local("Check your connection or open this link in your browser.", "تحقّق من الاتصال أو افتح الرابط في متصفّحك."));
   }
   report();
   window.addEventListener("runepanic", failed, {once:true});

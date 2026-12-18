@@ -1,5 +1,9 @@
 use crate::{Host, page::*, practice::*};
+mod language;
+pub(crate) use language::Language;
 mod picker;
+mod swipe;
+use swipe::Swipe;
 #[cfg(not(target_arch = "wasm32"))]
 mod updates;
 use anyhow::{Context, Result};
@@ -22,10 +26,12 @@ enum Screen {
 
 pub struct Reader {
     host: Box<dyn Host>,
+    pub(crate) language: Option<Language>,
     chapters: Vec<Chapter>,
     sections: Vec<Section>,
     tab: Tab,
     page: Sheet,
+    swipe: Swipe,
     screen: Screen,
     query: TextEdit,
     take: Take,
@@ -41,15 +47,23 @@ impl Reader {
     #[cfg(test)]
     fn new(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<Self> {
         let app = App::new(AppSpec::without_init("Hifz", (390., 844.), view));
-        Self::load(host, page, verse, &app)
+        Self::load(host, page, verse, &app, None)
     }
 
-    fn load(host: Box<dyn Host>, page: Page, verse: Verse, _app: &App<Self>) -> Result<Self> {
+    fn load(
+        host: Box<dyn Host>,
+        page: Page,
+        verse: Verse,
+        _app: &App<Self>,
+        language: Option<Language>,
+    ) -> Result<Self> {
         let chapters = serde_json::from_slice(&host.read("chapters.json")?)?;
         let page = Sheet::load(host.as_ref(), page, Some(verse), Display::Read)?;
         Ok(Self {
             chapters,
+            language,
             page,
+            swipe: Swipe::Idle,
             screen: Screen::Picker,
             tab: Tab::Surahs,
             sections: serde_json::from_slice(&host.read("sections.json")?)?,
@@ -67,23 +81,27 @@ impl Reader {
     fn chapter(&self, s: Surah) -> Option<&Chapter> {
         self.chapters.iter().find(|c| c.number == s)
     }
+    fn show_picker(&mut self) {
+        self.swipe = Swipe::Idle;
+        self.screen = Screen::Picker;
+    }
     fn open(&mut self, page: Page, verse: Option<Verse>) {
         if self.take.active() || !(1..=604).contains(&page.0) {
             return;
         }
         #[cfg(target_arch = "wasm32")]
         if !crate::web::ready(page.0) {
+            self.swipe = Swipe::Idle;
             self.screen = Screen::Loading(page, verse);
             crate::web::fetch_page(page.0);
             return;
         }
         self.screen = Screen::Reader;
         self.query.clear();
-        match Sheet::load(self.host.as_ref(), page, verse, self.display) {
-            Ok(sheet) => {
+        match self.replace_sheet(page, verse) {
+            Ok(()) => {
                 self.progress = Progress::default();
                 self.take = Take::Ready;
-                self.page = sheet;
                 self.save();
             }
             Err(_) => self.take = Take::Failed,
@@ -110,7 +128,7 @@ impl Reader {
             if success {
                 self.open(page, verse);
             } else {
-                self.screen = Screen::Picker;
+                self.show_picker();
             }
         }
     }
@@ -138,7 +156,10 @@ impl Reader {
                 // The old session can still report buffered words until it finishes.
                 self.take = match self.host.microphone().map(|mic| mic.stop()) {
                     Some(Ok(())) => Take::Finishing(action),
-                    Some(Err(_)) | None => Take::Failed,
+                    Some(Err(_)) | None => {
+                        self.swipe = Swipe::Idle;
+                        Take::Failed
+                    }
                 };
             }
             Take::Finishing(_) => {}
@@ -266,25 +287,6 @@ fn label(value: impl Into<String>, size: f32, weight: f32, color: u32) -> El {
         .font(TextStyle::new(size, weight))
         .color(Color::srgb(color))
 }
-fn stacked(en: &str, ar: &str, size: f32, ink: u32) -> El {
-    col()
-        .center()
-        .gap(1.)
-        .child(label(en, size, 600., ink))
-        .child(label(ar, size + 1., 500., ink))
-}
-
-fn bilingual(key: &str, en: &str, ar: &str, action: impl Fn(&mut Reader) + 'static) -> El {
-    el().key(key.to_owned())
-        .role("button")
-        .label(format!("{en} · {ar}"))
-        .h(48.)
-        .center()
-        .radius(16.)
-        .child(stacked(en, ar, 13., PINE))
-        .on_press(action)
-}
-
 fn button(key: &str, title: &str, action: impl Fn(&mut Reader) + 'static) -> El {
     el().key(key.to_owned())
         .role("button")
@@ -296,26 +298,21 @@ fn button(key: &str, title: &str, action: impl Fn(&mut Reader) + 'static) -> El 
         .on_press(action)
 }
 
-fn paper(s: &Reader, width: f32, height: f32) -> El {
-    let aspect = s.page.rows.len() as f32 * s.page.step() / WIDTH as f32;
+fn sheet_size(page: &Sheet, width: f32, height: f32) -> (f32, f32) {
+    let aspect = page.rows.len() as f32 * page.step() / WIDTH as f32;
     let w = (width - 20.)
         .min((height - 6.) / (aspect + 2. * BLEED as f32 / WIDTH as f32))
         .max(1.);
-    let h = w * s.page.step() / WIDTH as f32;
+    (w, w * page.step() / WIDTH as f32)
+}
+
+fn sheet_frame(page: &Sheet, width: f32, height: f32) -> El {
+    let (w, h) = sheet_size(page, width, height);
     let bleed = w * BLEED as f32 / WIDTH as f32;
-    let body_height = h * s.page.rows.len() as f32;
-    let line_at = move |y: f32, height: f32| {
-        let offset = y - (height - body_height) * 0.5;
-        (0.0..body_height)
-            .contains(&offset)
-            .then(|| (offset / h) as usize)
-    };
-    let body = s
-        .page
-        .rows
-        .iter()
-        .enumerate()
-        .fold(col().w(w), |body, (index, line)| {
+    // Keep the physical line coordinates aligned with the right-to-left hit map.
+    let body = page.rows.iter().enumerate().fold(
+        col().dir(rune::Direction::Ltr).lang("ar").w(w),
+        |body, (index, line)| {
             body.child(
                 el().key(format!("line-{index}"))
                     .size(w, h)
@@ -327,18 +324,31 @@ fn paper(s: &Reader, width: f32, height: f32) -> El {
                             .pixels_fit(&line.pixels, SurfaceFit::Fill),
                     ),
             )
-        });
-    let frame = el().padding(3.).border(1., Color::srgb(PINE)).child(
+        },
+    );
+    el().padding(3.).border(1., Color::srgb(PINE)).child(
         el().px(5.)
             .py(bleed)
             .border(0.7, Color::srgb(GOLD))
             .child(body),
-    );
+    )
+}
+
+fn paper(s: &Reader, width: f32, height: f32) -> El {
+    let (w, h) = sheet_size(&s.page, width, height);
+    let body_height = h * s.page.rows.len() as f32;
+    let line_at = move |y: f32, height: f32| {
+        let offset = y - (height - body_height) * 0.5;
+        (0.0..body_height)
+            .contains(&offset)
+            .then(|| (offset / h) as usize)
+    };
     el().w_full()
         .key("paper")
         .h(height)
-        .center()
-        .child(frame)
+        .dir(rune::Direction::Ltr)
+        .clip_x()
+        .child(s.swipe.track(&s.page, width, height))
         .long_press_delay(std::time::Duration::from_millis(500))
         .on_long_press(move |s: &mut Reader, point, _| {
             let x = point.x - (point.w - w) * 0.5;
@@ -348,16 +358,9 @@ fn paper(s: &Reader, width: f32, height: f32) -> El {
                 s.finish(AfterStop::Restart(at));
             }
         })
-        .on_drag(move |s: &mut Reader, drag, _| {
-            if !matches!(drag.phase, Phase::Up) || drag.cancelled {
-                return;
-            }
-            if drag.dx.abs() >= 32. && drag.dx.abs() > drag.dy.abs() {
-                let n = s.page.number.0;
-                s.turn(Page(if drag.dx > 0. { n + 1 } else { n - 1 }));
-            } else if !s.take.active()
-                && drag.dx.abs() < 10.
-                && drag.dy.abs() < 10.
+        .on_drag(move |s: &mut Reader, drag, tx| {
+            if s.page_gesture(drag, tx) == swipe::Gesture::Tap
+                && !s.take.active()
                 && let Some(line) = line_at(drag.y, drag.h)
                 && let Some((id, heading)) = s.page.rows.get(line).and_then(Row::target)
             {
@@ -369,19 +372,19 @@ fn paper(s: &Reader, width: f32, height: f32) -> El {
             }
         })
 }
-fn reader(s: &Reader, width: f32, height: f32) -> El {
+fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
     let selection = &s.page.selection;
-    let chapter = s.chapter(selection.surah).map_or_else(
-        || "Hifz · حفظ".into(),
-        |c| format!("{}  ·  {}", c.name, c.arabic),
-    );
+    let chapter = s
+        .chapter(selection.surah)
+        .map_or(lang.pick("Hifz", "حفظ"), |c| lang.chapter(c));
     let n = s.page.number.0;
     let busy = s.take.active();
     let finishing = matches!(s.take, Take::Finishing(_));
     let title = col()
         .key("picker")
         .role("button")
-        .label("Choose surah or page · اختر سورة أو صفحة")
+        .label(lang.pick("Choose surah or page", "اختر سورة أو صفحة"))
+        .dir(lang.direction())
         .grow(1.)
         .center()
         .gap(4.)
@@ -395,27 +398,32 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         ))
         .child(label(
             format!(
-                "Page {n} · صفحة   |   Ayah {}–{} · آية",
-                selection.first, selection.last
+                "{} {n}   ·   {} {}–{}",
+                lang.pick("Page", "صفحة"),
+                lang.pick("Ayah", "آية"),
+                selection.first,
+                selection.last
             ),
             12.,
             400.,
             MUTED,
         ))
-        .on_press(|s: &mut Reader| s.screen = Screen::Picker);
+        .on_press(Reader::show_picker);
+    // Next stays on the left in both languages, matching the Mushaf swipe direction.
     let header = row()
+        .dir(rune::Direction::Ltr)
         .w_full()
         .center_y()
         .child(
             button("next", "‹", move |s| s.turn(Page(n + 1)))
-                .label("Next page · الصفحة التالية")
+                .label(lang.pick("Next page", "الصفحة التالية"))
                 .w(48.)
                 .disabled(finishing || n == 604),
         )
         .child(title)
         .child(
             button("previous", "›", move |s| s.turn(Page(n - 1)))
-                .label("Previous page · الصفحة السابقة")
+                .label(lang.pick("Previous page", "الصفحة السابقة"))
                 .w(48.)
                 .disabled(finishing || n == 1),
         );
@@ -426,27 +434,28 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         ("Show", "إظهار")
     };
     let controls = row().w_full().center_y().gap(6.).px(4.).child(
-        col()
+        label(lang.pick(en, ar), lang.pick(13., 15.), 500., ink)
             .grow(1.)
-            .shrink()
-            .gap(1.)
-            .child(label(en, 12., 500., ink))
-            .child(label(ar, 14., 500., ink)),
+            .shrink(),
     );
     let controls = match s.take {
         Take::Listening(_, Tracking::Finding(delay) | Tracking::Following(delay)) => {
             let seconds = delay.as_secs_f32();
             let color = if seconds >= 1.0 { 0x945315 } else { MUTED };
             controls.child(
-                stacked(
-                    &format!("{seconds:.1}s delay"),
-                    &format!("تأخير {seconds:.1} ث"),
-                    10.,
+                label(
+                    lang.pick(
+                        format!("{seconds:.1}s delay"),
+                        format!("تأخير {seconds:.1} ث"),
+                    ),
+                    11.,
+                    500.,
                     color,
                 )
                 .key("delay")
-                .label(format!(
-                    "Estimated feedback delay {seconds:.1} seconds · تأخير {seconds:.1} ثانية"
+                .label(lang.pick(
+                    format!("Estimated feedback delay {seconds:.1} seconds"),
+                    format!("تأخير {seconds:.1} ثانية"),
                 )),
             )
         }
@@ -459,11 +468,12 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         | Take::Denied
         | Take::Failed => controls,
     };
-    let controls = controls.child(bilingual("toggle", toggle, toggle_ar, Reader::toggle).w(62.));
+    let controls =
+        controls.child(button("toggle", lang.pick(toggle, toggle_ar), Reader::toggle).w(62.));
     let done = s.progress.remaining(selection).next().is_none();
     let hint = |key: &str, title: &str, arabic: &str, h| {
-        bilingual(key, title, arabic, move |s| s.reveal(h))
-            .label(format!("Reveal {key} · كشف {arabic}"))
+        button(key, lang.pick(title, arabic), move |s| s.reveal(h))
+            .label(lang.pick(format!("Reveal {key}"), format!("كشف {arabic}")))
             .grow(1.)
             .fill(Color::srgb(0xe5ede6))
             .disabled(done)
@@ -483,14 +493,14 @@ fn reader(s: &Reader, width: f32, height: f32) -> El {
         .child(
             el().key("recite")
                 .role("button")
-                .label(format!("{mic} · {mic_ar}"))
+                .label(lang.pick(mic, mic_ar))
                 .h(52.)
                 .grow(1.)
                 .radius(24.)
                 .center()
                 .fill(Color::srgb(if busy { RED } else { PINE }))
                 .disabled(finishing)
-                .child(stacked(mic, mic_ar, 14., 0xffffff))
+                .child(label(lang.pick(mic, mic_ar), 15., 600., 0xffffff))
                 .on_press(Reader::recite),
         );
     col()
@@ -510,20 +520,30 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
     let available = w - left - right - 24.;
     let width = available.min(720.);
     let margin = (available - width) / 2.;
+    let lang = s.language.unwrap_or_else(|| Language::system(cx.locale()));
     let body = match s.screen {
-        Screen::Reader => reader(s, width, h - top - bottom).key("reader-screen"),
-        Screen::Picker => picker(s, width).key("menu-screen"),
+        Screen::Reader => reader(s, width, h - top - bottom, lang).key("reader-screen"),
+        Screen::Picker => picker(s, width, lang).key("menu-screen"),
         #[cfg(not(target_arch = "wasm32"))]
-        Screen::Settings => s.updates.settings(),
+        Screen::Settings => s.updates.settings(lang).key("settings-screen"),
         #[cfg(target_arch = "wasm32")]
         Screen::Loading(page, _) => el().w_full().h_full().center().child(label(
-            format!("Loading page {}… · جارٍ تحميل الصفحة {}", page.0, page.0),
+            format!(
+                "{} {}…",
+                lang.pick("Loading page", "جارٍ تحميل الصفحة"),
+                page.0
+            ),
             16.,
             500.,
             PINE,
         )),
     };
     col()
+        // Rune otherwise keeps the outgoing screen and scroll rows mounted
+        // during their exit fade, overlapping the incoming text and page images.
+        .instant_changes()
+        .lang(lang.code())
+        .dir(lang.direction())
         .w_full()
         .h_full()
         .fill(Color::srgb(PAPER))
@@ -537,14 +557,14 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
 fn shortcut(s: &mut Reader, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match (s.screen, &ev.key) {
         #[cfg(not(target_arch = "wasm32"))]
-        (Screen::Settings, Key::Escape) => s.screen = Screen::Picker,
+        (Screen::Settings, Key::Escape) => s.show_picker(),
         (Screen::Picker, Key::Escape) => {
             tx.blur();
             s.query.clear();
             s.screen = Screen::Reader;
         }
         (Screen::Reader | Screen::Picker, Key::Command('f')) if !s.take.active() => {
-            s.screen = Screen::Picker;
+            s.show_picker();
             tx.focus("query", true);
         }
         (Screen::Reader, Key::Left | Key::PageDown) => s.turn(Page(s.page.number.0 + 1)),
@@ -570,7 +590,11 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
     let mut spec = AppSpec::without_init("Hifz · حفظ", (560., 780.), view);
     spec.on_key = Some(shortcut);
     let app = App::new(spec);
-    let state = Reader::load(host, page, verse, &app).context("opening the Mushaf")?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let language = Language::saved();
+    #[cfg(target_arch = "wasm32")]
+    let language = Language::parse(&crate::web::language());
+    let state = Reader::load(host, page, verse, &app, language).context("opening the Mushaf")?;
     let app = app.with_state(state);
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "windows"))]
     let app = app.on_focus(|s, focused, _| {
@@ -645,7 +669,7 @@ mod tests {
     }
 
     fn swipe(rt: &mut Runtime<Reader>, dx: f32, dy: f32, end: TouchPhase) -> Result<()> {
-        let (x, y) = rt.find("line-3").context("text row")?;
+        let (x, y) = rt.find("paper").context("page viewport")?;
         rt.touch(1, TouchPhase::Started, x, y, 0.);
         rt.frame(0.);
         rt.touch(1, TouchPhase::Moved, x + dx, y + dy, 0.1);
@@ -690,6 +714,45 @@ mod tests {
         tap(&mut rt, "ayah", 0.05)?;
         assert_eq!(rt.state.progress.hints.first(), Some(&at));
         assert_eq!(rt.state.progress.hints.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn swipe_tracks_the_finger_then_settles_on_one_sheet() -> Result<()> {
+        let state = Reader::new(Box::new(crate::Local), Page(1), Verse::first(Surah(1)))?;
+        let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
+        rt.frame(0.);
+        tap(&mut rt, "resume", 0.05)?;
+        let (x, y) = rt.find("paper").context("paper")?;
+        for (dx, page) in [(25., 1), (90., 2), (-90., 1)] {
+            rt.touch(1, TouchPhase::Started, x, y, 0.);
+            rt.frame(0.);
+            rt.touch(1, TouchPhase::Moved, x + dx, y, 0.1);
+            rt.frame(0.016);
+            let offset = |rt: &Runtime<Reader>| -> Result<f32> {
+                Ok(rt.find("page-track").context("page track")?.0 - x)
+            };
+            assert!(
+                (offset(&rt)? - dx).abs() < 1.,
+                "drag {dx}, got {}",
+                offset(&rt)?
+            );
+            rt.touch(1, TouchPhase::Ended, x + dx, y, 0.2);
+            rt.frame(0.016);
+            rt.frame(0.05);
+            let mid = offset(&rt)?.abs();
+            if dx.abs() < 32. {
+                assert!(mid > 0. && mid < dx.abs(), "return at {mid}");
+            } else {
+                assert!(mid > dx.abs() && mid < 366., "turn at {mid}");
+            }
+            for _ in 0..20 {
+                rt.frame(0.016);
+            }
+            assert_eq!(rt.state.page.number, Page(page));
+            assert!(matches!(rt.state.swipe, Swipe::Idle));
+            assert!(offset(&rt)?.abs() < 1.);
+        }
         Ok(())
     }
 
@@ -746,6 +809,47 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(t);
+        Ok(())
+    }
+
+    #[test]
+    fn arabic_mirrors_the_index_but_preserves_mushaf_navigation() -> Result<()> {
+        let state = Reader::new(Box::new(crate::Local), Page(1), Verse::first(Surah(1)))?;
+        let mut rt = Runtime::new(state, view, (360., 740.), Env::new(false, 2.));
+        rt.set_languages(["ar-EG"]);
+        rt.frame(0.);
+        assert!(rt.find("Surahs").context("surahs")?.0 > rt.find("Juz").context("juz")?.0);
+        tap(&mut rt, "resume", 0.01)?;
+        assert!(rt.find("next").context("next")?.0 < rt.find("previous").context("previous")?.0);
+        swipe(&mut rt, 90., 0., TouchPhase::Ended)?;
+        assert_eq!(rt.state.page.number, Page(2));
+        tap(&mut rt, "picker", 0.01)?;
+        assert!(matches!(rt.state.swipe, Swipe::Idle));
+        rt.update(|s, _| s.language = Some(Language::English));
+        rt.frame(0.);
+        assert!(rt.find("Surahs").context("surahs")?.0 < rt.find("Juz").context("juz")?.0);
+        Ok(())
+    }
+
+    #[test]
+    fn switching_views_replaces_the_previous_tree_on_the_first_frame() -> Result<()> {
+        let state = Reader::new(Box::new(crate::Local), Page(1), Verse::first(Surah(1)))?;
+        let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
+        rt.frame(0.);
+        for (control, removed, mounted) in [
+            ("resume", "menu-screen", "reader-screen"),
+            ("picker", "reader-screen", "menu-screen"),
+            ("settings", "menu-screen", "check-updates"),
+            ("back", "check-updates", "menu-screen"),
+            ("Juz", "list-Surahs-", "list-Juz-"),
+            ("Rubʿ", "list-Juz-", "list-Rubʿ-"),
+        ] {
+            tap(&mut rt, control, 1. / 60.)?;
+            let elements = rt.elements();
+            let present = |key| elements.iter().any(|el| el.key.as_deref() == Some(key));
+            assert!(!present(removed), "{removed} still mounted after {control}");
+            assert!(present(mounted), "{mounted} missing after {control}");
+        }
         Ok(())
     }
 

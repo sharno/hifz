@@ -32,11 +32,46 @@ test("keeps the splash over the canvas until Rune presents the first frame", asy
   await expect(page.locator("html")).toHaveAttribute("data-covered", "yes");
 });
 
+test("Arabic follows the device until a language is saved in Settings", async ({page}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "language", {value: "ar-EG"});
+  });
+  await page.goto(site);
+  await expectReader(page);
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await page.touchscreen.tap(290, 32);
+  await expect(page.getByRole("heading", {name: "الإعدادات"})).toBeVisible();
+  await expect(page.getByRole("heading", {name: "Settings"})).toHaveCount(0);
+  await page.getByRole("button", {name: "English"}).click();
+  await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
+  await expect(page.getByRole("heading", {name: "Settings"})).toBeVisible();
+  await page.reload();
+  await expectReader(page);
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await page.touchscreen.tap(100, 32);
+  await expect(page.getByRole("button", {name: "العربية"})).toBeVisible();
+});
+
 test("retries a dropped script and reader download once", async ({page}) => {
   await page.route("**/main.js?rev=*", route => route.abort(), {times:1});
   await page.route("**/app_bg.wasm?rev=*", route => route.abort(), {times:1});
   await page.goto(site);
   await expectReader(page);
+});
+
+test("a drag commits the adjacent page only on release", async ({page}) => {
+  const files = ["json", "woff2"].map(ext => page.waitForResponse("**/book/pages/2." + ext));
+  await page.goto(site);
+  await expectReader(page);
+  await Promise.all(files);
+  await page.touchscreen.tap(280, 32);
+  const bookmark = () => page.evaluate(() => localStorage.getItem("hifz.bookmark"));
+  await page.mouse.move(110, 401);
+  await page.mouse.down();
+  await page.mouse.move(250, 401, {steps: 8});
+  expect(await bookmark()).toBeNull();
+  await page.mouse.up();
+  await expect.poll(bookmark).toMatch(/^2:/);
 });
 
 test("recovers via Retry after a persistent script failure", async ({page}) => {

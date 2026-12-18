@@ -52,7 +52,7 @@ fn normalize(value: &str) -> String {
         .collect()
 }
 
-fn entry(section: &Section, chapter: &Chapter, number: u8, width: f32) -> El {
+fn entry(section: &Section, chapter: &Chapter, number: u8, width: f32, lang: Language) -> El {
     let Section {
         page,
         start,
@@ -60,9 +60,14 @@ fn entry(section: &Section, chapter: &Chapter, number: u8, width: f32) -> El {
         ..
     } = section;
     let (page, start) = (*page, *start);
-    let name = &chapter.name;
-    let subtitle = format!("Ayah {} · p. {}", start.ayah, page.0);
-    let arabic = format!("آية {} · ص {}", start.ayah, page.0);
+    let name = lang.chapter(chapter);
+    let subtitle = format!(
+        "{} {} · {} {}",
+        lang.pick("Ayah", "آية"),
+        start.ayah,
+        lang.pick("p.", "ص"),
+        page.0
+    );
     let size = if width < 350. { 14. } else { 16. };
     let preview = if width < 375. {
         opening
@@ -76,11 +81,8 @@ fn entry(section: &Section, chapter: &Chapter, number: u8, width: f32) -> El {
     row()
         .key(format!("entry-{}-{}", start.surah.0, start.ayah))
         .role("button")
-        .label(format!(
-            "{number}  {name}  {}  {subtitle}  {arabic}  {opening}",
-            chapter.arabic
-        ))
-        .h(80.)
+        .label(format!("{number}  {name}  {subtitle}  {opening}"))
+        .h(62.)
         .w_full()
         .center_y()
         .gap(10.)
@@ -103,28 +105,22 @@ fn entry(section: &Section, chapter: &Chapter, number: u8, width: f32) -> El {
                     row()
                         .center_y()
                         .w_full()
-                        .child(label(name, size, 600., INK))
+                        .child(label(name, lang.pick(size, 18.), 600., INK))
                         .child(el().grow(1.))
-                        .child(label(&chapter.arabic, 18., 600., PINE)),
+                        .child(label(subtitle, lang.pick(12., 14.), 400., MUTED)),
                 )
                 .child(
                     row()
                         .center_y()
                         .w_full()
-                        .gap(4.)
-                        .child(
-                            col()
-                                .child(label(subtitle, 11., 400., MUTED))
-                                .child(label(arabic, 12., 400., MUTED)),
-                        )
-                        .child(el().grow(1.))
-                        .child(label(preview, size, 400., INK)),
+                        .dir(rune::Direction::Rtl)
+                        .child(label(preview, size, 400., PINE).lang("ar")),
                 ),
         )
         .on_press(move |s: &mut Reader| s.open(page, Some(start)))
 }
 
-fn list(s: &Reader, width: f32, query: &str) -> El {
+fn list(s: &Reader, width: f32, query: &str, lang: Language) -> El {
     let page = query.parse::<u16>().ok().filter(|n| (1..=604).contains(n));
     let items = s
         .sections
@@ -145,7 +141,7 @@ fn list(s: &Reader, width: f32, query: &str) -> El {
         rows.child(
             button(
                 "jump",
-                &format!("Open page {n}   ·   افتح الصفحة {n}"),
+                &format!("{} {n}", lang.pick("Open page", "افتح الصفحة")),
                 move |s| s.open(Page(n), None),
             )
             .w_full()
@@ -153,7 +149,7 @@ fn list(s: &Reader, width: f32, query: &str) -> El {
         )
     } else if items.is_empty() {
         rows.child(el().h(90.).w_full().center().child(label(
-            "No matches   ·   لا توجد نتائج",
+            lang.pick("No matches", "لا توجد نتائج"),
             16.,
             500.,
             MUTED,
@@ -172,24 +168,37 @@ fn list(s: &Reader, width: f32, query: &str) -> El {
                         .center_y()
                         .px(4.)
                         .w_full()
-                        .child(label(format!("JUZ  {}", section.juz.0), 12., 700., PINE))
-                        .child(el().h(1.).grow(1.).fill(Color::srgb(0xdde2d7)))
-                        .child(label(format!("الجزء {}", section.juz.0), 14., 600., PINE)),
+                        .child(label(
+                            format!("{} {}", lang.pick("JUZ", "الجزء"), section.juz.0),
+                            lang.pick(12., 14.),
+                            700.,
+                            PINE,
+                        ))
+                        .child(el().h(1.).grow(1.).fill(Color::srgb(0xdde2d7))),
                 ),
                 _ => rows,
             };
             group.iter().fold(rows, |rows, (section, c, n)| {
-                rows.child(entry(section, c, *n, width))
+                rows.child(entry(section, c, *n, width, lang))
             })
         })
 }
 
-pub(super) fn picker(s: &Reader, width: f32) -> El {
+pub(super) fn picker(s: &Reader, width: f32, lang: Language) -> El {
     let query = normalize(&s.query.text);
     let search = text_input(&s.query, TextStyle::new(14., 400.))
         .key("query")
-        .label("Search by name, opening words, number or page · بحث بالاسم أو أول الكلمات أو الرقم أو الصفحة")
-        .placeholder(if width < 365. {"Search · بحث بالاسم أو الرقم"} else {"Name, opening or page  ·  اسم أو مطلع أو صفحة"}, Color::srgb(MUTED))
+        .label(lang.pick(
+            "Search by name, opening words, number or page",
+            "بحث بالاسم أو أول الكلمات أو الرقم أو الصفحة",
+        ))
+        .placeholder(
+            lang.pick(
+                "Name, opening words or page",
+                "اسم السورة أو مطلع الآية أو الصفحة",
+            ),
+            Color::srgb(MUTED),
+        )
         .h(50.)
         .padding(12.)
         .grow(1.)
@@ -205,7 +214,7 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
         bar.child(
             button("clear", "×", |s| s.query.clear())
                 .w(40.)
-                .label("Clear search · مسح البحث"),
+                .label(lang.pick("Clear search", "مسح البحث")),
         )
     };
     let tabs = [Tab::Surahs, Tab::Juz, Tab::Rub].into_iter().fold(
@@ -217,19 +226,20 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
             .fill(Color::srgb(0xe5ede6)),
         |tabs, tab| {
             let active = tab == s.tab;
+            let title = lang.pick(tab.title(), tab.arabic());
             tabs.child(
                 el().key(tab.title())
                     .role("button")
-                    .label(format!("{} · {}", tab.title(), tab.arabic()))
+                    .label(title)
                     .grow(1.)
                     .h(44.)
                     .radius(13.)
                     .center()
                     .fill(Color::srgb(if active { PINE } else { 0xe5ede6 }))
-                    .child(stacked(
-                        tab.title(),
-                        tab.arabic(),
-                        13.,
+                    .child(label(
+                        title,
+                        lang.pick(14., 16.),
+                        600.,
                         if active { 0xffffff } else { PINE },
                     ))
                     .on_press(move |s: &mut Reader| s.tab = tab),
@@ -237,16 +247,16 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
         },
     );
     let selection = &s.page.selection;
-    let name = s.chapter(selection.surah).map_or_else(
-        || "Mushaf · المصحف".to_owned(),
-        |c| format!("{} · {}", c.name, c.arabic),
-    );
-    let resume = format!("{name}  {}:{}  ›", selection.surah.0, selection.first);
-    let header = row()
-        .center_y()
-        .w_full()
-        .px(5.)
-        .child(stacked("Hifz", "حفظ", 18., PINE));
+    let name = s
+        .chapter(selection.surah)
+        .map_or(lang.pick("Mushaf", "المصحف"), |c| lang.chapter(c));
+    let resume = format!("{name}  {}:{}", selection.surah.0, selection.first);
+    let header =
+        row()
+            .center_y()
+            .w_full()
+            .px(5.)
+            .child(label(lang.pick("Hifz", "حفظ"), 20., 700., PINE));
     #[cfg(target_arch = "wasm32")]
     let update = s.update_ready;
     #[cfg(not(target_arch = "wasm32"))]
@@ -257,7 +267,7 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
         ("Settings", "الإعدادات")
     };
     let header = header.child(el().w(10.)).child(
-        bilingual("settings", en, ar, |_s| {
+        button("settings", lang.pick(en, ar), |_s| {
             #[cfg(target_arch = "wasm32")]
             crate::web::open_settings();
             #[cfg(not(target_arch = "wasm32"))]
@@ -265,27 +275,34 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
                 _s.screen = Screen::Settings;
             }
         })
-        .w(74.)
-        .h(42.)
+        .w(82.)
+        .h(44.)
         .fill(Color::srgb(if update { 0xf6dfb0 } else { 0xe5ede6 })),
     );
     let header = header.child(el().grow(1.)).child(
         col()
             .key("resume")
             .role("button")
-            .label(format!(
-                "Continue {name}, page {}, ayah {} · تابع من صفحة {}، آية {}",
-                s.page.number.0, selection.first, s.page.number.0, selection.first
+            .label(lang.pick(
+                format!(
+                    "Continue {name}, page {}, ayah {}",
+                    s.page.number.0, selection.first
+                ),
+                format!(
+                    "تابع من سورة {name} صفحة {}، آية {}",
+                    s.page.number.0, selection.first
+                ),
             ))
             .h(48.)
             .center()
             .gap(2.)
             .child(label(
                 format!(
-                    "Continue p. {} · تابع من صفحة {}",
-                    s.page.number.0, s.page.number.0
+                    "{} {}",
+                    lang.pick("Continue on page", "تابع من صفحة"),
+                    s.page.number.0
                 ),
-                11.,
+                lang.pick(12., 14.),
                 500.,
                 MUTED,
             ))
@@ -314,7 +331,7 @@ pub(super) fn picker(s: &Reader, width: f32) -> El {
                 .grow(1.)
                 .shrink()
                 .scroll(ScrollSpec::default())
-                .child(list(s, width, &query)),
+                .child(list(s, width, &query, lang)),
         )
         .child(bar)
 }

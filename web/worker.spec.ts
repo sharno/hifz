@@ -31,7 +31,7 @@ test("an app update waits for consent, reloads and still opens offline", async (
     const update = page.locator("#update");
     await page.touchscreen.tap(100, 32);
     await expect(page.locator("dialog")).toBeVisible();
-    await expect(page.locator("#version")).toHaveText(/Hifz \d+\.\d+\.\d+/);
+    await expect(page.locator("#version")).toHaveText(/Hifz \d+\.\d+\.\d+/, {useInnerText: true});
     await expect(page.locator("#save")).toBeVisible();
     await update.click();
     await expect(page.locator("#update-status")).toContainText("up to date");

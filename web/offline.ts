@@ -1,6 +1,7 @@
 import { cacheName, key, offline, type Asset } from "./cache";
 import { transfer } from "./progress";
 import { update_ready } from "../build/web/app.js";
+import { local, languageControl, type Translation } from "./language";
 
 // In a restricted webview even reading navigator.serviceWorker can throw.
 function serviceWorker(): ServiceWorkerContainer | undefined {
@@ -47,16 +48,16 @@ function installControls() {
 }
 
 const statuses = {
-  idle: "Check for a newer version.\nتحقّق من وجود إصدار أحدث.",
-  checking: "Checking for updates…\nجارٍ البحث عن تحديثات…",
-  installing: "Downloading and verifying app files…\nجارٍ تنزيل ملفات التطبيق والتحقّق منها…",
-  current: "You’re up to date.\nلديك أحدث إصدار.",
-  ready: "Update ready.\nالتحديث جاهز.",
-  applying: "Applying update…\nجارٍ تطبيق التحديث…",
-  failed: "Couldn’t check or download. Try again.\nتعذّر التحقّق أو التنزيل. أعد المحاولة.",
-  offline: "You’re offline. Try again when connected.\nلا يوجد اتصال بالإنترنت. أعد المحاولة عند الاتصال.",
-  unavailable: "Open in a browser with storage enabled for updates.\nافتح التطبيق في متصفّح يسمح بالتخزين للحصول على التحديثات.",
-};
+  idle: ["Check for a newer version.", "تحقّق من وجود إصدار أحدث."],
+  checking: ["Checking for updates…", "جارٍ البحث عن تحديثات…"],
+  installing: ["Downloading and verifying app files…", "جارٍ تنزيل ملفات التطبيق والتحقّق منها…"],
+  current: ["You’re up to date.", "لديك أحدث إصدار."],
+  ready: ["Update ready.", "التحديث جاهز."],
+  applying: ["Applying update…", "جارٍ تطبيق التحديث…"],
+  failed: ["Couldn’t check or download. Try again.", "تعذّر التحقّق أو التنزيل. أعد المحاولة."],
+  offline: ["You’re offline. Try again when connected.", "لا يوجد اتصال بالإنترنت. أعد المحاولة عند الاتصال."],
+  unavailable: ["Open in a browser with storage enabled for updates.", "افتح التطبيق في متصفّح يسمح بالتخزين للحصول على التحديثات."],
+} satisfies Record<string, Translation>;
 type Update = keyof typeof statuses;
 
 function updateControls(unavailable: () => void, refresh: () => void) {
@@ -69,11 +70,11 @@ function updateControls(unavailable: () => void, refresh: () => void) {
     const ready = next === "ready";
     update_ready(ready);
     note.textContent = ready && saving
-      ? "Pause the offline download to apply.\nأوقف التنزيل مؤقتًا لتطبيق التحديث."
-      : statuses[next];
+      ? local("Pause the offline download to apply.", "أوقف التنزيل مؤقتًا لتطبيق التحديث.")
+      : local(...statuses[next]);
     button.hidden = next === "unavailable";
     button.disabled = next === "checking" || next === "applying" || next === "installing" || (ready && saving);
-    button.textContent = ready ? "Apply & reload · تطبيق وإعادة تحميل" : "Check for updates · البحث عن تحديثات";
+    button.textContent = ready ? local("Apply & reload", "تطبيق وإعادة تحميل") : local("Check for updates", "البحث عن تحديثات");
   }
   async function connect() {
     if (!worker) {
@@ -105,7 +106,7 @@ function updateControls(unavailable: () => void, refresh: () => void) {
     registration.addEventListener("updatefound", observe);
     worker.addEventListener("message", ({source, data}: MessageEvent<unknown>) => {
       if (state === "installing" && source === registration.installing && typeof data === "string") {
-        note.textContent = statuses.installing + "\n" + data;
+        note.textContent = local(...statuses.installing) + "\n" + data;
       }
     });
     button.onclick = async () => {
@@ -133,9 +134,12 @@ function updateControls(unavailable: () => void, refresh: () => void) {
       unavailable();
     });
   }, {once: true});
-  return (busy: boolean) => {
-    saving = busy;
-    if (state === "ready") display(state);
+  return {
+    render: () => display(state),
+    setSaving(busy: boolean) {
+      saving = busy;
+      if (state === "ready") display(state);
+    },
   };
 }
 
@@ -146,48 +150,49 @@ export function offlineControls() {
   const save = element("save", HTMLButtonElement);
   const progress = element("progress", HTMLProgressElement);
   progress.max = total;
-  element("close", HTMLButtonElement).onclick = () => dialog.close();
+  const close = element("close", HTMLButtonElement);
+  close.onclick = () => dialog.close();
   installControls();
 
   type State =
     | {kind: "checking"}
     | {kind: "unavailable"}
-    | {kind: "idle"; remaining: number; message: string}
+    | {kind: "idle"; remaining: number; message: Translation}
     | {kind: "saving"; task: AbortController};
   let state: State = {kind: "checking"};
-  const setSaving = updateControls(() => display({kind: "unavailable"}), () => void refresh());
+  const updates = updateControls(() => display({kind: "unavailable"}), () => void refresh());
 
   function display(next: State) {
     state = next;
-    setSaving(next.kind === "saving");
+    updates.setSaving(next.kind === "saving");
     save.hidden = true;
     progress.hidden = true;
     switch (next.kind) {
       case "checking":
-        note.textContent = "Preparing offline access… · جارٍ التجهيز…";
+        note.textContent = local("Preparing offline access…", "جارٍ التجهيز…");
         break;
       case "unavailable":
-        note.textContent = "Check your storage settings and reload.\nتحقّق من إعدادات التخزين وأعد المحاولة.";
+        note.textContent = local("Check your storage settings and reload.", "تحقّق من إعدادات التخزين وأعد المحاولة.");
         break;
       case "idle":
         if (!next.remaining) {
-          note.textContent = "All pages and recitation are ready offline.\nكل الصفحات والتسميع متاحة بلا إنترنت.";
+          note.textContent = local("All pages and recitation are ready offline.", "كل الصفحات والتسميع متاحة بلا إنترنت.");
           break;
         }
         save.hidden = false;
-        save.textContent = `Download · ${Math.ceil(next.remaining / 1e6)} MB · تنزيل`;
-        note.textContent = next.message;
+        save.textContent = `${local("Download", "تنزيل")} · ${Math.ceil(next.remaining / 1e6)} ${local("MB", "م.ب")}`;
+        note.textContent = local(...next.message);
         break;
       case "saving":
         save.hidden = false;
-        save.textContent = "Pause download · إيقاف مؤقت";
+        save.textContent = local("Pause download", "إيقاف مؤقت");
         progress.hidden = false;
-        note.textContent = "Keep Hifz open until the download finishes.\nاترك التطبيق مفتوحًا حتى يكتمل التنزيل.";
+        note.textContent = local("Keep Hifz open until the download finishes.", "اترك التطبيق مفتوحًا حتى يكتمل التنزيل.");
         break;
     }
   }
 
-  async function refresh(message = "Downloads stay on this device.\nتُحفظ التنزيلات على هذا الجهاز.") {
+  async function refresh(message: Translation = ["Downloads stay on this device.", "تُحفظ التنزيلات على هذا الجهاز."]) {
     if (state.kind === "saving") return;
     if (!worker?.controller) return;
     const snapshot = state;
@@ -220,14 +225,14 @@ export function offlineControls() {
           await response.body?.cancel();
           task.signal.throwIfAborted();
           progress.value += file.bytes;
-          note.textContent = `Saving offline · جارٍ الحفظ\n${transfer(progress.value, total, performance.now() - started, saved)}`;
+          note.textContent = `${local("Saving offline", "جارٍ الحفظ")}\n${transfer(progress.value, total, performance.now() - started, saved)}`;
         }
       }
       await Promise.all(Array.from({length: 6}, next));
     };
-    const message = await result().then(
-      () => "Check free space and retry.\nتحقّق من المساحة المتاحة وأعد المحاولة.",
-      () => task.signal.aborted ? "Paused. Tap Download to resume.\nتوقّف التنزيل مؤقتًا. اضغط «تنزيل» للمتابعة." : "Check your connection and retry.\nتحقّق من الاتصال وأعد المحاولة.",
+    const message = await result().then<Translation, Translation>(
+      () => ["Check free space and retry.", "تحقّق من المساحة المتاحة وأعد المحاولة."],
+      () => task.signal.aborted ? ["Paused. Tap Download to resume.", "توقّف التنزيل مؤقتًا. اضغط «تنزيل» للمتابعة."] : ["Check your connection and retry.", "تحقّق من الاتصال وأعد المحاولة."],
     );
     task.abort();
     display({kind: "checking"});
@@ -242,11 +247,19 @@ export function offlineControls() {
     }
   };
 
-  display(state);
-
-  return (message = "") => {
-    reason.hidden = !message;
-    reason.textContent = message;
+  let message: Translation | undefined;
+  function render() {
+    close.setAttribute("aria-label", local("Close", "إغلاق"));
+    progress.setAttribute("aria-label", local("Offline download", "تنزيل للاستخدام بلا إنترنت"));
+    reason.textContent = message ? local(...message) : "";
+    updates.render();
+    display(state);
+  }
+  languageControl(element("language", HTMLButtonElement), render);
+  return (error?: Translation) => {
+    message = error;
+    reason.hidden = !error;
+    render();
     dialog.showModal();
     void refresh();
   };
