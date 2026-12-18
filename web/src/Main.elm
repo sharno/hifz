@@ -62,6 +62,17 @@ port files : (D.Value -> msg) -> Sub msg
 port find : (() -> msg) -> Sub msg
 
 
+port install : () -> Cmd msg
+
+
+port dismissInstall : () -> Cmd msg
+
+
+{-| "prompt", "ios" or "none".
+-}
+port installOffer : (String -> msg) -> Sub msg
+
+
 
 -- MODEL
 
@@ -121,6 +132,33 @@ type Files
     | FilesReady
 
 
+{-| An offer to add Hifz to the home screen. The host makes it only to
+returning visitors who haven't installed or dismissed it.
+-}
+type InstallOffer
+    = NoOffer
+      -- The browser installs Hifz itself.
+    | BrowserPrompt
+      -- iOS installs only through Share → Add to Home Screen.
+    | HomeScreenSteps
+
+
+installOfferFrom : String -> Maybe InstallOffer
+installOfferFrom value =
+    case value of
+        "prompt" ->
+            Just BrowserPrompt
+
+        "ios" ->
+            Just HomeScreenSteps
+
+        "none" ->
+            Just NoOffer
+
+        _ ->
+            Nothing
+
+
 type alias Viewport =
     { width : Float, height : Float }
 
@@ -142,6 +180,7 @@ type alias App =
     , display : Display
     , updateReady : Bool
     , files : Files
+    , installOffer : InstallOffer
     , viewport : Viewport
     }
 
@@ -201,6 +240,7 @@ init value =
                         , display = Read
                         , updateReady = False
                         , files = NotStarted
+                        , installOffer = NoOffer
                         , viewport = flags.viewport
                         }
                     , Cmd.none
@@ -218,6 +258,9 @@ type Msg
     | LanguageChanged String
     | UpdateReady Bool
     | FilesChanged D.Value
+    | InstallOffered String
+    | Install
+    | DismissInstall
     | Resized Float Float
     | Key KeyPress
     | Find
@@ -354,6 +397,15 @@ step msg app =
 
         Settings ->
             ( app, openSettings () )
+
+        InstallOffered value ->
+            ( { app | installOffer = installOfferFrom value |> Maybe.withDefault app.installOffer }, Cmd.none )
+
+        Install ->
+            ( { app | installOffer = NoOffer }, install () )
+
+        DismissInstall ->
+            ( { app | installOffer = NoOffer }, dismissInstall () )
 
         TurnTo page ->
             if page >= 1 && page <= 604 then
@@ -1397,6 +1449,7 @@ view model =
                 , A.dir (I18n.dir app.language)
                 ]
                 [ filesBar app
+                , installCard app
                 , case app.screen of
                     Reader ->
                         reader app
@@ -1408,6 +1461,44 @@ view model =
                         div [ A.class "loading-page" ]
                             [ text (pick app.language "Loading page " "جارٍ تحميل الصفحة " ++ String.fromInt page ++ "…") ]
                 ]
+
+
+{-| Waits while a take is running, so it never covers recitation.
+-}
+installCard : App -> Html Msg
+installCard app =
+    let
+        card body actions =
+            div
+                [ A.class "install-card"
+                , A.attribute "role" "dialog"
+                , A.attribute "aria-labelledby" "install-title"
+                ]
+                [ Html.strong [ A.id "install-title" ] [ text (pick app.language "Add Hifz to your home screen" "أضف حفظ إلى الشاشة الرئيسية") ]
+                , Html.p [] [ text body ]
+                , div [ A.class "install-actions" ] actions
+                ]
+
+        later label =
+            button [ E.onClick DismissInstall ] [ text label ]
+    in
+    if Practice.active app.take then
+        text ""
+
+    else
+        case app.installOffer of
+            NoOffer ->
+                text ""
+
+            BrowserPrompt ->
+                card (pick app.language "Open it like an app, full screen." "افتحه كتطبيق بملء الشاشة.")
+                    [ later (pick app.language "Not now" "ليس الآن")
+                    , button [ A.class "primary", E.onClick Install ] [ text (pick app.language "Install" "تثبيت") ]
+                    ]
+
+            HomeScreenSteps ->
+                card (pick app.language "Tap Share, then Add to Home Screen." "اضغط مشاركة، ثم إضافة إلى الشاشة الرئيسية.")
+                    [ later (pick app.language "Got it" "حسنًا") ]
 
 
 filesBar : App -> Html Msg
@@ -2043,6 +2134,7 @@ subscriptions model =
                 , updateReady UpdateReady
                 , files FilesChanged
                 , find (\_ -> Find)
+                , installOffer InstallOffered
                 , Browser.Events.onResize (\w h -> Resized (toFloat w) (toFloat h))
                 , Browser.Events.onKeyDown keyDecoder
                 ]

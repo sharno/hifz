@@ -1,6 +1,7 @@
 import { cacheName, key, offline, type Asset } from "./cache";
 import { transfer } from "./progress";
 import { language, local, languageControl, type Translation } from "./language";
+import { standalone, type Installer } from "./install";
 
 // In a restricted webview even reading navigator.serviceWorker can throw.
 function serviceWorker(): ServiceWorkerContainer | undefined {
@@ -8,12 +9,6 @@ function serviceWorker(): ServiceWorkerContainer | undefined {
   catch { return undefined; }
 }
 export const worker = serviceWorker();
-
-declare global {
-  interface WindowEventMap {
-    beforeinstallprompt: Event & { prompt(): Promise<unknown> };
-  }
-}
 
 function element<T extends HTMLElement>(id: string, type: {new(): T}): T {
   const value = document.getElementById(id);
@@ -30,20 +25,16 @@ async function missing() {
   return offline.filter(file => !saved.has(key(file)));
 }
 
-function installControls() {
+function installControls(installer: Installer) {
   const install = element("install", HTMLButtonElement);
   const help = element("install-help", HTMLElement);
-  help.hidden = matchMedia("(display-mode: standalone)").matches;
-  window.addEventListener("beforeinstallprompt", event => {
-    event.preventDefault();
-    help.hidden = true;
-    install.hidden = false;
-    install.onclick = async () => {
-      install.hidden = true;
-      await event.prompt();
-    };
-  });
-  window.addEventListener("appinstalled", () => { install.hidden = true; });
+  const render = () => {
+    install.hidden = !installer.available;
+    help.hidden = installer.available || standalone();
+  };
+  install.onclick = () => void installer.install();
+  installer.onChange(render);
+  render();
 }
 
 const statuses = {
@@ -147,7 +138,7 @@ function updateControls(host: Host, unavailable: () => void, refresh: () => void
   };
 }
 
-export function offlineControls(host: Host) {
+export function offlineControls(host: Host, installer: Installer) {
   const dialog = element("offline", HTMLDialogElement);
   const note = element("note", HTMLElement);
   const reason = element("reason", HTMLElement);
@@ -156,7 +147,7 @@ export function offlineControls(host: Host) {
   progress.max = total;
   const close = element("close", HTMLButtonElement);
   close.onclick = () => dialog.close();
-  installControls();
+  installControls(installer);
 
   type State =
     | {kind: "checking"}

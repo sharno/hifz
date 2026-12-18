@@ -41,7 +41,7 @@ The web app deploys from every push to `main`, so it has no version number. Sett
 
 ## Web
 
-Open [Hifz](https://sharno.github.io/hifz/) and choose **Settings → Install Hifz** in supported browsers. On iPhone or iPad, use **Share → Add to Home Screen** in Safari.
+Open [Hifz](https://sharno.github.io/hifz/) and choose **Settings → Install Hifz** in supported browsers. On iPhone or iPad, use **Share → Add to Home Screen** in Safari. From your second visit, a card offers the same. It never appears during recitation, and dismissing it is remembered.
 
 Hifz shows your page first, then loads neighboring pages for swiping. After that it downloads the recitation files, about 70 MB, in the background. A thin bar at the top shows progress. With Data Saver on, the download waits until you first recite. Hifz caches pages as you read. For the full Mushaf and recitation models, choose **Settings → Offline → Download** and keep the app open until it confirms offline access. You can pause and resume. Progress and speed use uncompressed file sizes. Browser storage can be cleared or evicted, so check the offline status before traveling.
 

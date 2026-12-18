@@ -21,6 +21,11 @@
   }
   root.lang = initialLanguage();
   root.dir = root.lang === "ar" ? "rtl" : "ltr";
+  // The browser can offer installation before the app bundle loads. Keep it for the app.
+  window.hifzInstall = new Promise(resolve => addEventListener("beforeinstallprompt", event => {
+    event.preventDefault();
+    resolve(event);
+  }, {once: true}));
 </script>
 <link rel="icon" type="image/svg+xml" href="./HifzMark.svg">
 <style>
@@ -61,6 +66,12 @@
   .app button:disabled{opacity:.35;cursor:default}
   .files{position:fixed;top:0;left:0;right:0;height:3px;background:#d8e2db;z-index:20;pointer-events:none}
   .files-fill{height:100%;background:#10594d;transition:width .2s}
+  .install-card{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:15;max-width:420px;margin:0 auto;box-sizing:border-box;padding:16px 18px;border-radius:20px;background:#faf8f1;box-shadow:0 12px 40px #16332e38;color:#192d29}
+  .install-card strong{color:#10594d;font-size:16px}
+  .install-card p{margin:6px 0 12px;font-size:14px;line-height:1.5;color:#536a62}
+  .install-actions{display:flex;gap:8px;justify-content:flex-end}
+  .app .install-actions button{min-height:44px;padding:0 16px;border-radius:14px}
+  .app .install-actions .primary{background:#10594d;color:#fff}
   .reader{flex:1;min-height:0;display:flex;flex-direction:column;width:100%;max-width:max(720px,calc(80vh + 380px));margin:0 auto}
   .reader.side{flex-direction:row;gap:12px;max-width:none}
   .paper-column{height:100%;display:flex;flex:none}

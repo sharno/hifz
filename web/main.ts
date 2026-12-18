@@ -1,6 +1,7 @@
 import "../build/web/elm.js";
 import type { Tilawa, LoadProgress, MemorizationPassage } from "@tilawa/core";
 import { offlineControls, worker } from "./offline";
+import { installer, ios, offer, standalone, type Installer, type Offer } from "./install";
 import { offline } from "./cache";
 import { language, local } from "./language";
 import { titles } from "./titles";
@@ -31,6 +32,9 @@ type Ports = Readonly<{
   updateReady: Incoming<boolean>;
   files: Incoming<Files>;
   find: Incoming<null>;
+  install: Outgoing<null>;
+  dismissInstall: Outgoing<null>;
+  installOffer: Incoming<Offer>;
 }>;
 
 declare global {
@@ -303,6 +307,39 @@ function recitation(ports: Ports, engine: ReturnType<typeof recitationFiles>) {
   });
 }
 
+function stored(key: string) {
+  try { return localStorage.getItem(key); }
+  catch { return null; } // Private browsing can disable storage.
+}
+
+function store(key: string, value: string) {
+  try { localStorage.setItem(key, value); }
+  catch { /* The offer just comes back next visit. */ }
+}
+
+/** Counts this visit, and offers installing once the reader has settled. */
+function installOffers(ports: Ports, install: Installer) {
+  const previous = Number.parseInt(stored("hifz.visits") ?? "0", 10);
+  const visits = (Number.isInteger(previous) ? previous : 0) + 1;
+  store("hifz.visits", String(visits));
+  let dismissed = stored("hifz.install") === "dismissed";
+  const send = () => ports.installOffer.send(offer({
+    standalone: standalone(), dismissed, visits, prompt: install.available, ios: ios(),
+  }));
+  const settled = new Promise(resolve => setTimeout(resolve, 3000));
+  install.onChange(() => void settled.then(send));
+  void settled.then(send);
+  ports.install.subscribe(() => {
+    // Whatever the reader answers the browser, don't ask again this visit.
+    dismissed = true;
+    void install.install();
+  });
+  ports.dismissInstall.subscribe(() => {
+    dismissed = true;
+    store("hifz.install", "dismissed");
+  });
+}
+
 /** Large background downloads wait for the reader, and respect Save-Data. */
 function savingData() {
   const connection: unknown = Reflect.get(navigator, "connection");
@@ -330,10 +367,12 @@ export async function boot(report: Report) {
   const ports = app.ports;
   const engine = recitationFiles(ports.files);
   recitation(ports, engine);
+  const install = installer(window.hifzInstall);
   const openSettings = offlineControls({
     updateReady: ready => ports.updateReady.send(ready),
     languageChanged: code => ports.languageChanged.send(code),
-  });
+  }, install);
+  installOffers(ports, install);
   ports.openSettings.subscribe(() => openSettings());
 
   const send = (number: number) => page(number).then(measured => ports.pageLoaded.send(measured));

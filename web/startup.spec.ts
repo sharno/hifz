@@ -1,6 +1,7 @@
 import {expect, test, type Page, type Route} from "@playwright/test";
 import {fileURLToPath} from "node:url";
 import {transfer} from "./progress";
+import {offer} from "./install";
 
 const site = "https://sharno.github.io/hifz/";
 test.use({viewport: {width: 390, height: 844}, hasTouch: true, serviceWorkers: "block"});
@@ -146,4 +147,56 @@ test("shows decoded bytes and speed only after a useful sample", () => {
   expect(transfer(1e6, 4e6, 500)).toBe("25% · 1.0 / 4.0 MB · 2.0 MB/s");
   expect(transfer(1e6, 4e6, 2000)).toBe("25% · 1.0 / 4.0 MB · 500 KB/s");
   expect(transfer(3e6, 4e6, 2000, 2e6)).toBe("75% · 3.0 / 4.0 MB · 500 KB/s");
+});
+
+test("offers installing to returning visitors until they install or dismiss it", () => {
+  const returning = {standalone: false, dismissed: false, visits: 2, prompt: true, ios: false};
+  expect(offer(returning)).toBe("prompt");
+  expect(offer({...returning, visits: 1})).toBe("none");
+  expect(offer({...returning, dismissed: true})).toBe("none");
+  expect(offer({...returning, standalone: true})).toBe("none");
+  expect(offer({...returning, prompt: false, ios: true})).toBe("ios");
+  expect(offer({...returning, prompt: false})).toBe("none");
+});
+
+test("a returning visitor can install from the card", async ({page}) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem("hifz.visits", "1");
+    addEventListener("DOMContentLoaded", () => {
+      const event = Object.assign(new Event("beforeinstallprompt"), {
+        prompt: async () => { document.documentElement.dataset.prompted = "yes"; },
+      });
+      dispatchEvent(event);
+    });
+  });
+  await page.goto(site);
+  await expectReader(page);
+  await page.clock.fastForward(3000);
+  const card = page.getByRole("dialog", {name: "Add Hifz to your home screen"});
+  await expect(card).toBeVisible();
+  await card.getByRole("button", {name: "Install"}).click();
+  await expect(page.locator("html")).toHaveAttribute("data-prompted", "yes");
+  await expect(card).toHaveCount(0);
+});
+
+test("iOS gets the Share steps once", async ({page}) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", {value: false});
+    Object.defineProperty(navigator, "maxTouchPoints", {value: 5});
+    if (!localStorage.getItem("hifz.visits")) localStorage.setItem("hifz.visits", "1");
+  });
+  await page.goto(site);
+  await expectReader(page);
+  await page.clock.fastForward(3000);
+  const card = page.getByRole("dialog", {name: "Add Hifz to your home screen"});
+  await expect(card).toContainText("Tap Share, then Add to Home Screen.");
+  await card.getByRole("button", {name: "Got it"}).click();
+  await expect(card).toHaveCount(0);
+  await page.reload();
+  await expectReader(page);
+  await page.clock.fastForward(3000);
+  await expect(page.getByRole("button", {name: "Settings"})).toBeVisible();
+  await expect(card).toHaveCount(0);
 });
