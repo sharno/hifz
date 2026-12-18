@@ -12,19 +12,26 @@ declare global {
 /** What the app card offers: the browser's own prompt, the iOS Share steps, or nothing. */
 export type Offer = "prompt" | "ios" | "none";
 
-export type Situation = Readonly<{
-  standalone: boolean;
-  dismissed: boolean;
-  visits: number;
-  prompt: boolean;
-  ios: boolean;
-}>;
+/** How this browser installs Hifz, if it isn't installed already. */
+export type Route = "installed" | "prompt" | "share" | "unsupported";
+
+export type Situation = Readonly<{ route: Route; dismissed: boolean; visits: number }>;
 
 /** Offer installing to returning visitors only, until they install or dismiss it. */
-export function offer(s: Situation): Offer {
-  if (s.standalone || s.dismissed || s.visits < 2) return "none";
-  if (s.prompt) return "prompt";
-  return s.ios ? "ios" : "none";
+export function offer({route, dismissed, visits}: Situation): Offer {
+  if (dismissed || visits < 2) return "none";
+  switch (route) {
+    case "prompt": return "prompt";
+    case "share": return "ios";
+    case "installed":
+    case "unsupported": return "none";
+  }
+}
+
+export function route(prompt: boolean): Route {
+  if (standalone()) return "installed";
+  if (prompt) return "prompt";
+  return ios() ? "share" : "unsupported";
 }
 
 export type Installer = ReturnType<typeof installer>;
@@ -54,6 +61,6 @@ export function standalone() {
 
 /** iPhone and iPad install only through Share. Desktop Safari also has
  * navigator.standalone, but no touch screen, and adds apps to the Dock instead. */
-export function ios() {
+function ios() {
   return typeof Reflect.get(navigator, "standalone") === "boolean" && navigator.maxTouchPoints > 0;
 }

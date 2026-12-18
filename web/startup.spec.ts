@@ -150,13 +150,13 @@ test("shows decoded bytes and speed only after a useful sample", () => {
 });
 
 test("offers installing to returning visitors until they install or dismiss it", () => {
-  const returning = {standalone: false, dismissed: false, visits: 2, prompt: true, ios: false};
+  const returning = {route: "prompt", dismissed: false, visits: 2} as const;
   expect(offer(returning)).toBe("prompt");
   expect(offer({...returning, visits: 1})).toBe("none");
   expect(offer({...returning, dismissed: true})).toBe("none");
-  expect(offer({...returning, standalone: true})).toBe("none");
-  expect(offer({...returning, prompt: false, ios: true})).toBe("ios");
-  expect(offer({...returning, prompt: false})).toBe("none");
+  expect(offer({...returning, route: "installed"})).toBe("none");
+  expect(offer({...returning, route: "share"})).toBe("ios");
+  expect(offer({...returning, route: "unsupported"})).toBe("none");
 });
 
 test("a returning visitor can install from the card", async ({page}) => {

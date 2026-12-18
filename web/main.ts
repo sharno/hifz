@@ -1,7 +1,7 @@
 import "../build/web/elm.js";
 import type { Tilawa, LoadProgress, MemorizationPassage } from "@tilawa/core";
 import { offlineControls, worker } from "./offline";
-import { installer, ios, offer, standalone, type Installer, type Offer } from "./install";
+import { installer, offer, route, type Installer, type Offer } from "./install";
 import { offline } from "./cache";
 import { language, local } from "./language";
 import { titles } from "./titles";
@@ -323,9 +323,7 @@ function installOffers(ports: Ports, install: Installer) {
   const visits = (Number.isInteger(previous) ? previous : 0) + 1;
   store("hifz.visits", String(visits));
   let dismissed = stored("hifz.install") === "dismissed";
-  const send = () => ports.installOffer.send(offer({
-    standalone: standalone(), dismissed, visits, prompt: install.available, ios: ios(),
-  }));
+  const send = () => ports.installOffer.send(offer({route: route(install.available), dismissed, visits}));
   const settled = new Promise(resolve => setTimeout(resolve, 3000));
   install.onChange(() => void settled.then(send));
   void settled.then(send);
