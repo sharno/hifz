@@ -96,7 +96,7 @@ async function prepareEngine(signal: AbortSignal) {
   }
   try {
     return await createTilawa({
-      tier: "lite", models: "v3", telemetry: false, threads: 1, signal, onProgress,
+      tier: "full", models: "v3", telemetry: false, threads: 1, signal, onProgress,
       // The service worker already persists both models. Avoid a second disk copy.
       storage: !worker || worker.controller ? memoryStorage() : undefined,
       assetBase: new URL("./", location.href).href,

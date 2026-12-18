@@ -1,7 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod audio;
-mod engine;
+
+use hifz_desktop::engine;
 
 use anyhow::{Context, Result};
 use book::{Page, Surah, Verse};

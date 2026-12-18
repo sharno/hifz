@@ -35,5 +35,5 @@ suspend fun loadEngine(context: Context): Tilawa {
         }
     }
     // Leaving wordVerifier unset loads v5 alongside the v3 listener.
-    return Tilawa.create(context, TilawaOptions(tier = "lite", models = "v3", telemetry = false))
+    return Tilawa.create(context, TilawaOptions(tier = "full", models = "v3", telemetry = false))
 }

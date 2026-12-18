@@ -2,7 +2,7 @@
 
 [Open Hifz in your browser](https://sharno.github.io/hifz/) or get a native build from [GitHub Releases](https://github.com/sharno/hifz/releases). Practice Quran memorization from the 604-page Madina Mushaf (Uthmani script, Hafs).
 
-The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. Rust desktop, Android, Swift and browser hosts connect Rune to the microphone, Tilawa SDK, assets and bookmark storage. The native apps bundle the pages and models for offline use. The browser downloads pages on demand and fetches the models when you first recite. Audio stays on your device.
+The [Rune](https://github.com/anomalyco/rune) UI, page renderer, hints and recitation tracking are shared Rust code. Rust desktop, Android, Swift and browser hosts connect Rune to the microphone, Tilawa SDK, assets and bookmark storage. The native apps bundle the pages and models for offline use. The browser downloads pages on demand and fetches the models, about 70 MB, when you first recite. Hifz uses Tilawa's Full listener on every platform because it finds your place sooner than Lite. Audio stays on your device.
 
 If you installed the original v0.1.0 Android debug build, uninstall it once before switching to the release signing key. This clears your bookmark.
 
@@ -12,16 +12,24 @@ Hifz uses Arabic on Arabic-language devices and English elsewhere. Choose **Sett
 
 1. Choose **Surahs**, **Juz** or **Rubʿ**, or tap **Continue** to return to your saved ayah. Surahs spanning several juz appear at the start of each part. Search by name, Arabic opening words, section number or page. Enter a page number and press **Enter** to open it. Tap the surah name above the bottom buttons or use Android Back to return to the list.
 2. Drag right for the next page or left for the previous page. The page follows your finger. Release a short drag to return to the current page. On shared pages, tap another surah to switch before starting.
-3. Tap **Recite** to hide the text and start listening. Recognized words appear in green. Red marks show possible errors. Check the ayah and word number below the page.
-4. Tap **Word**, **Line** or **Ayah** for a hint starting at the first gap, even if Hifz recognized later words. Hints appear in gold. A red word gets a gold underline when hinted. Use **Show** or **Hide** to toggle the full text.
-5. Hold a word or its hidden bar to reset practice from there. The dark green bar marks the starting word. Tap **Recite** to begin. The bookmark saves the ayah, so reopening the app starts at the beginning of that ayah.
-6. Tap **Stop** to review the current take. Turning a page or choosing a new starting word also stops the microphone and clears the previous take.
+3. Tap **Recite** to hide the text and start listening. The status names the ayah Hifz expects you to start at. A word appears once you start the next word, or when you tap **Stop**, so a half-said word never shows early. If you skip an ayah, Hifz says so and keeps the words after it hidden until you go back or stop.
+4. Tap **Word**, **Line** or **Ayah** for a hint starting at the first gap, even if Hifz recognized later words. Hints appear in gold. After four quiet seconds, **Word** lights up as a nudge. Use **Show** or **Hide** to toggle the full text.
+5. Hold a word or its hidden bar to reset practice from there. The dark green bar marks the starting word. Earlier words of that ayah stay visible: start reading at the ayah, which helps Hifz find you in about two seconds, then continue from memory. Tap **Recite** to begin. The bookmark saves the ayah, so reopening the app starts at the beginning of that ayah.
+6. Tap **Stop** to review the current take. **Retry** restarts from the ayah of the first wrong or missing word. Turning a page or choosing a new starting word also stops the microphone and clears the previous take.
 
-The first recitation loads the models. Wait for **Listening** to start. The five bars show microphone input. **Low mic level** appears after two quiet seconds and clears as soon as the input rises. Pauses can trigger it too.
+The first recitation loads the models. Wait for **Listening** to start. The five bars show microphone input. Before Hifz finds your place, **Low mic level** appears after two quiet seconds and clears as soon as the input rises.
 
 **Following** means Hifz has matched your place. **Several possible matches** means the words fit multiple passages. Keep reciting to help narrow it down. If Hifz matches another passage, it names the surah and ayah and leaves your page in place. The delay estimate compares the latest position’s audio timestamp with the time it appeared. It turns amber at one second and includes the model’s recognition delay.
 
-Tap an underlined word or its correction message during recitation or review. A short madd can show the estimated duration and the target range in counts. A missing shadda has its own prompt. Hifz uses recognition confidence to filter corrections, and removes a flag when the model withdraws it. These are practice suggestions and can be wrong.
+Mistakes keep the page in order:
+
+- A wrong word stays hidden on a red bar. Tap it to reveal the right word.
+- A missed word or skipped ayah shows as a dashed red outline.
+- An added word puts a red caret where you added it.
+- A pronunciation note underlines the word.
+- In review, an amber dot marks a word you corrected yourself.
+
+Tap a marked word or its correction message during recitation or review. A short madd can show the estimated duration and the target range in counts. A missing shadda has its own prompt. Hifz uses recognition confidence to filter corrections, and removes a flag when the model withdraws it. These are practice suggestions and can be wrong.
 
 Recognition is fallible. A word without a warning can still be incorrect. Hifz saves your bookmark, never your audio. The microphone stops when the app goes into the background.
 
@@ -147,6 +155,6 @@ The repository secrets `HIFZ_KEYSTORE` and `HIFZ_STORE_PASSWORD` hold the base64
 
 - [Tanzil Quran Metadata](https://tanzil.net/docs/Quran_Metadata) supplies the 30 juz and 240 rubʿ boundaries. The offline index uses the opening words from the same reference as the verifier.
 
-- [Tilawa for Android](https://github.com/yazinsai/tilawa/tree/main/packages/tilawa-android) 2.5.1 pairs the v3 Lite listener with the v5 word verifier. Pronunciation mode is enabled. ONNX Runtime is pinned to 1.24.3 because 1.32 crashed during model loading on the ARM64 API 35 emulator.
+- [Tilawa for Android](https://github.com/yazinsai/tilawa/tree/main/packages/tilawa-android) 2.5.1 pairs the v3 Full listener with the v5 word verifier. Pronunciation mode is enabled. ONNX Runtime is pinned to 1.24.3 because 1.32 crashed during model loading on the ARM64 API 35 emulator.
 - [Madina QPC V2 layout and fonts](https://github.com/zonetecde/mushaf-layout/tree/d826d1b6640483ae02707a050774e6b0665ffce2) provide the printed lines and calligraphy. Chapter names come from [Quran Foundation](https://api.quran.com/api/v4/chapters). The build aligns all 6,236 ayahs with the Tilawa reference derived from [Tanzil](https://tanzil.net).
 - [Notices](src/main/assets/notices) include credits and third-party terms. The original font and data licenses apply to these assets.

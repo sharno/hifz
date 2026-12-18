@@ -11,8 +11,30 @@ use rquickjs::{
 };
 use std::{env, fs, path::Path};
 
-const LISTENER: &str = "tilawa-v3-lite-c16-l256-int8@1/model.onnx";
 const VERIFIER: &str = "tilawa-v5-word-microscope-int8@1/model.onnx";
+
+/// Tilawa's listeners: 25 MB and 68 MB. Both report the same mistake types.
+#[derive(Clone, Copy, Debug)]
+pub enum Model {
+    Lite,
+    Full,
+}
+
+impl Model {
+    pub const SHIPPED: Self = Self::Full;
+    fn tier(self) -> &'static str {
+        match self {
+            Self::Lite => "lite",
+            Self::Full => "full",
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            Self::Lite => "tilawa-v3-lite-c16-l256-int8@1/model.onnx",
+            Self::Full => "tilawa-v3-full-c16-l256-int8@1/model.onnx",
+        }
+    }
+}
 
 fn input(feed: Object<'_>) -> Result<(String, DynValue)> {
     let name = feed.get("name")?;
@@ -96,7 +118,7 @@ pub struct Passage {
 pub struct Engine(rquickjs::Context);
 
 impl Engine {
-    pub fn load(root: &Path) -> Result<Self> {
+    pub fn load(root: &Path, model: Model) -> Result<Self> {
         let library = format!(
             "{}onnxruntime{}",
             env::consts::DLL_PREFIX,
@@ -111,16 +133,16 @@ impl Engine {
         let reference = fs::read_to_string(offline.join("reference/ref-v3.json"))?;
         context.with(|ctx| -> Result<()> {
             let models = Object::new(ctx.clone())?;
-            for key in [LISTENER, VERIFIER] {
+            for key in [model.key(), VERIFIER] {
                 models.set(key, backend(&ctx, &offline.join(key))?)?;
             }
             ctx.eval::<(), _>(sdk).catch(&ctx).map_err(|e| anyhow::anyhow!("{e}"))?;
             // Pass a function as the SDK's opaque model handle. Both models
             // are mandatory here, even though the SDK treats v5 as optional.
-            let setup: Function = ctx.eval(r#"(async (models, reference) => {
+            let setup: Function = ctx.eval(r#"(async (models, reference, tier) => {
                 const loaded = new Set();
                 const engine = await Tilawa.create({
-                    tier: "lite", models: "v3", telemetry: false, recordEvidence: false
+                    tier, models: "v3", telemetry: false, recordEvidence: false
                 }, {
                     loadText: () => reference,
                     loadModel({key}) {
@@ -142,7 +164,7 @@ impl Engine {
                     };
                 };
             })"#)?;
-            setup.call::<_, Promise>((models, reference)).and_then(|p| p.finish::<()>())
+            setup.call::<_, Promise>((models, reference, model.tier())).and_then(|p| p.finish::<()>())
                 .catch(&ctx).map_err(|e| anyhow::anyhow!("{e}"))
         })?;
         Ok(Self(context))
@@ -188,8 +210,8 @@ impl Engine {
 }
 
 pub fn verify(root: &Path, clip: &Path) -> Result<()> {
-    use hifz::practice::{Check, Lock, Mistake};
-    let engine = Engine::load(root)?;
+    use hifz::practice::{Check, Lock, Mistake, Verdict};
+    let engine = Engine::load(root, Model::SHIPPED)?;
     let mut reader = hound::WavReader::open(clip)?;
     let spec = reader.spec();
     ensure!(
@@ -224,13 +246,13 @@ pub fn verify(root: &Path, clip: &Path) -> Result<()> {
                 } => {
                     aligned |= observed.first().is_some_and(|c| c.word.ayah == 5);
                 }
-                Event::Checker {
+                Event::Checker(Verdict {
                     location,
                     reason: Mistake::SkippedPassage,
                     state,
                     due,
                     ..
-                } if location.ayah == 3 && location.word == 1 => {
+                }) if location.ayah == 3 && location.word == 1 => {
                     skipped |= matches!(state, Check::Confirmed)
                         || (matches!(state, Check::Suspected) && due);
                 }

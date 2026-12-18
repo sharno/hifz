@@ -1,6 +1,6 @@
 Hifz uses Tilawa for on-device recitation checking.
 https://github.com/yazinsai/tilawa
-Listener tilawa-v3-lite-c16-l256-int8@1, verifier tilawa-v5-word-microscope-int8@1
+Listener tilawa-v3-full-c16-l256-int8@1, verifier tilawa-v5-word-microscope-int8@1
 Reference ref-v3 from Tanzil (https://tanzil.net) via quran-transcript.
 See tilawa-LICENSE and tilawa-NOTICE.md for credits and terms.
 

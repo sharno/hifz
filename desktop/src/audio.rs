@@ -1,4 +1,3 @@
-use crate::engine::{Engine, Passage};
 use anyhow::{Context, Result, bail};
 use cpal::{
     Device, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
@@ -6,6 +5,7 @@ use cpal::{
 };
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select_biased};
 use hifz::practice::Event;
+use hifz_desktop::engine::{Engine, Model, Passage};
 use std::{cell::OnceCell, path::Path};
 
 pub struct Request {
@@ -47,7 +47,7 @@ fn listen(
         Some(engine) => engine,
         None => {
             deliver(Event::Loading);
-            let engine = Engine::load(root)?;
+            let engine = Engine::load(root, Model::SHIPPED)?;
             deliver(Event::Starting);
             loaded.get_or_init(|| engine)
         }

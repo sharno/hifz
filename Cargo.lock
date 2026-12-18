@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "hifz"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "book",
@@ -446,6 +446,8 @@ dependencies = [
  "hound",
  "ort",
  "rquickjs",
+ "rune-time",
+ "serde",
  "serde_json",
  "tempfile",
  "winresource",

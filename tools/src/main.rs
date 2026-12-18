@@ -216,6 +216,11 @@ fn prepare_assets(site: Option<&Path>) -> Result<()> {
             .read_to_end(&mut data)?;
         Ok(data)
     };
+    // Hosts bundle every model in this folder. Drop any left from a previous tier.
+    let offline = output.join("offline");
+    if offline.exists() {
+        fs::remove_dir_all(&offline)?;
+    }
     for (name, path, digest) in [
         (
             "ref-v3.json",
@@ -223,9 +228,9 @@ fn prepare_assets(site: Option<&Path>) -> Result<()> {
             "9e9cdfa8e6cf394306b0980d9a0db33040aa187fbb1ad2c797271eaf555ed077",
         ),
         (
-            "tilawa-v3-lite-c16-l256-int8.onnx",
-            "models/tilawa-v3-lite-c16-l256-int8/1/model.onnx",
-            "532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a",
+            "tilawa-v3-full-c16-l256-int8.onnx",
+            "models/tilawa-v3-full-c16-l256-int8/1/model.onnx",
+            "411d8e8b2767953c456bb0fe1daa937b7de8631f8e88e8fbed647c3b09c4f6b0",
         ),
         (
             "tilawa-v5-word-microscope-int8.onnx",

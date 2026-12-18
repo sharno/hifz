@@ -3,7 +3,7 @@ use super::*;
 fn meter(level: Meter, tracking: Tracking, lang: Language) -> El {
     let bars = match level {
         Meter::Signal(n) => n,
-        Meter::Starting | Meter::QuietSince(_) | Meter::Low => 0,
+        Meter::Starting | Meter::QuietSince(_) | Meter::Low(_) | Meter::Silent => 0,
     };
     let name = lang.pick(
         format!("Mic level {bars} of 5"),
@@ -25,7 +25,9 @@ fn meter(level: Meter, tracking: Tracking, lang: Language) -> El {
         },
     );
     let info = row().center_y().gap(7.).child(scale);
-    let info = if level == Meter::Low {
+    // Once Tilawa follows the reciter, silence is a pause, not a quiet microphone.
+    let following = matches!(tracking, Tracking::Update(Place::Following, _));
+    let info = if matches!(level, Meter::Low(_) | Meter::Silent) && !following {
         info.child(
             label(
                 lang.pick("Low mic level", "الصوت منخفض"),
@@ -130,7 +132,7 @@ pub(super) fn controls(s: &Reader, lang: Language) -> El {
         status.child(meter(level, tracking, lang))
     } else if !s.progress.marks.is_empty() && s.take == Take::Review {
         status.child(label(
-            lang.pick("Tap an underlined word", "اضغط على كلمة تحتها خط"),
+            lang.pick("Tap a marked word", "اضغط على كلمة معلّمة"),
             11.,
             500.,
             MUTED,
@@ -153,6 +155,19 @@ pub(super) fn controls(s: &Reader, lang: Language) -> El {
     } else {
         status
     };
-    bar.child(status)
-        .child(button("toggle", toggle, Reader::toggle).w(62.))
+    let bar = bar.child(status);
+    let bar = match s.retry() {
+        Some(at) => bar.child(
+            button("retry", lang.pick("Retry", "أعد"), move |s| {
+                s.finish(AfterStop::Restart(at))
+            })
+            .label(lang.pick(
+                format!("Retry from ayah {}", at.ayah),
+                format!("أعد من الآية {}", at.ayah),
+            ))
+            .w(62.),
+        ),
+        None => bar,
+    };
+    bar.child(button("toggle", toggle, Reader::toggle).w(62.))
 }
