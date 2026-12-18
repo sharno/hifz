@@ -337,19 +337,29 @@ fn button(key: &str, title: &str, action: impl Fn(&mut Reader) + 'static) -> El 
     el().key(key.to_owned())
         .role("button")
         .label(title.to_owned())
-        .h(48.)
+        .h(CONTROL_HEIGHT)
         .center()
         .radius(16.)
         .child(label(title, 15., 600., PINE))
         .on_press(action)
 }
 
+const FRAME: f32 = 2.;
+const CONTROL_HEIGHT: f32 = 48.;
+const TOOLBAR_HEIGHT: f32 = 3. * CONTROL_HEIGHT;
+const SIDE_GAP: f32 = 12.;
+const SIDE_CONTROLS: f32 = 272.;
+// Reserve room for the shorter eight-line opening pages too, so swiping
+// between pages 2 and 3 never changes the layout during the animation.
+const PAGE_WIDTH_RATIO: f32 = 0.80;
+
 fn sheet_size(page: &Sheet, width: f32, height: f32) -> (f32, f32) {
-    let aspect = page.rows.len() as f32 * page.step() / WIDTH as f32;
-    let w = (width - 20.)
-        .min((height - 6.) / (aspect + 2. * BLEED as f32 / WIDTH as f32))
-        .max(1.);
-    (w, w * page.step() / WIDTH as f32)
+    // The line images already include side bearings and space for vowel marks.
+    // Fit their full extent uniformly so the hit map and the ink stay aligned.
+    let full_height = page.rows.len() as f32 * page.step() + 2. * BLEED as f32;
+    let scale = ((width - 2. * FRAME).max(1.) / WIDTH as f32)
+        .min((height - 2. * FRAME).max(1.) / full_height);
+    (scale * WIDTH as f32, scale * page.step())
 }
 
 fn sheet_frame(page: &Sheet, width: f32, height: f32) -> El {
@@ -372,12 +382,9 @@ fn sheet_frame(page: &Sheet, width: f32, height: f32) -> El {
             )
         },
     );
-    el().padding(3.).border(1., Color::srgb(PINE)).child(
-        el().px(5.)
-            .py(bleed)
-            .border(0.7, Color::srgb(GOLD))
-            .child(body),
-    )
+    el().padding(FRAME)
+        .border(1., Color::srgb(PINE))
+        .child(el().py(bleed).border(0.7, Color::srgb(GOLD)).child(body))
 }
 
 fn paper(s: &Reader, width: f32, height: f32) -> El {
@@ -443,7 +450,7 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
         .grow(1.)
         .center()
         .gap(4.)
-        .h(56.)
+        .h(CONTROL_HEIGHT)
         .disabled(busy)
         .child(label(
             format!("{chapter}  ▾"),
@@ -507,7 +514,7 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
             el().key("recite")
                 .role("button")
                 .label(lang.pick(mic, mic_ar))
-                .h(52.)
+                .h(CONTROL_HEIGHT)
                 .grow(1.)
                 .radius(24.)
                 .center()
@@ -523,41 +530,49 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
         .child(controls)
         .child(navigation)
         .child(actions);
-    if width >= 460. && height < 460. {
-        let page_width = (height * 0.85).min(width - 268.);
+    let above = (height - TOOLBAR_HEIGHT).max(1.);
+    let beside = width - SIDE_CONTROLS - SIDE_GAP;
+    if width > height && width >= 460. && beside >= above * PAGE_WIDTH_RATIO {
+        let page_width = (height * PAGE_WIDTH_RATIO).min(beside);
         return row()
             .dir(rune::Direction::Ltr)
             .w_full()
             .h_full()
-            .gap(12.)
+            .gap(SIDE_GAP)
             .child(
                 el().size(page_width, height)
                     .child(paper(s, page_width, height)),
             )
             .child(
                 col()
-                    .w(width - page_width - 12.)
+                    .w(width - page_width - SIDE_GAP)
                     .h_full()
                     .child(el().grow(1.))
-                    .child(toolbar.w_full().gap(8.)),
+                    .child(toolbar.w_full().pr(10.).gap(8.)),
             );
     }
     col()
         .w_full()
         .h_full()
-        .child(paper(s, width, (height - 156.).max(1.)))
-        .child(toolbar.w_full())
+        .child(paper(s, width, above))
+        .child(toolbar.w_full().px(10.))
 }
 
 pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
     let (w, h) = cx.window_size();
     let [top, right, bottom, left] = cx.safe_area();
-    let bottom = bottom.max(cx.keyboard_inset()) + 12.;
-    let top = top + 6.;
-    let available = w - left - right - 24.;
-    let width = available.min(720.);
-    let margin = (available - width) / 2.;
+    let reading = s.screen == Screen::Reader;
+    let bottom = bottom.max(cx.keyboard_inset()) + if reading { 6. } else { 12. };
+    let top = top + if reading { 2. } else { 6. };
     let height = (h - top - bottom).max(1.);
+    let available = w - left - right;
+    let width = if reading {
+        // Large landscape windows can keep a full-height page next to the toolbar.
+        (available - 4.).min((height * PAGE_WIDTH_RATIO + 380.).max(720.))
+    } else {
+        (available - 24.).min(720.)
+    };
+    let margin = (available - width) / 2.;
     let lang = s.language.unwrap_or_else(|| Language::system(cx.locale()));
     let body = match s.screen {
         Screen::Reader => reader(s, width, height, lang).key("reader-screen"),
@@ -588,8 +603,8 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
         .h_full()
         .fill(Color::srgb(PAPER))
         .pt(top)
-        .pl(left + 12. + margin)
-        .pr(right + 12. + margin)
+        .pl(left + margin)
+        .pr(right + margin)
         .pb(bottom)
         .child(body)
 }
@@ -833,7 +848,7 @@ mod tests {
             rt.touch(1, TouchPhase::Ended, x + dx + 1., y, 0.2);
             rt.frame(0.);
             let returning = dx.abs() < 32.;
-            let target = if returning { 0. } else { dx.signum() * 366. };
+            let target = if returning { 0. } else { dx.signum() * 386. };
             let sample = |rt: &mut Runtime<Reader>| -> Result<f32> {
                 for _ in 0..5 {
                     rt.frame(if returning { 0.014 } else { 0.02 });
@@ -957,6 +972,50 @@ mod tests {
             assert!(rt.state.screen == Screen::Picker);
             assert!(rt.state.query.text.is_empty() && !rt.state.query.focused);
             assert!(rt.find("resume").is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reader_fits_the_full_page_between_safe_edges_and_controls() -> Result<()> {
+        for (size, insets, min_width) in [
+            ((390., 844.), [47., 0., 34., 0.], 372.),
+            ((320., 569.), [24., 0., 24., 0.], 224.),
+            ((844., 390.), [0., 47., 21., 47.], 219.),
+            ((1180., 820.), [24., 0., 20., 0.], 471.),
+        ] {
+            let [top, right, bottom, left] = insets;
+            let state = Reader::new(Box::new(TestHost), Page(22), Verse::first(Surah(2)))?;
+            let mut rt = Runtime::new(state, view, size, Env::new(false, 2.));
+            rt.set_safe_area(insets);
+            rt.frame(0.);
+            tap(&mut rt, "resume", 0.01)?;
+            let elements = rt.elements();
+            let rect = |key| {
+                elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(key))
+                    .map(|el| el.rect)
+                    .context("missing reader element")
+            };
+            let [x, y, w, h] = rect("paper")?;
+            let [_, first, line_width, line_height] = rect("line-0")?;
+            let bleed = line_width * BLEED as f32 / WIDTH as f32;
+            assert!(line_width >= min_width, "{size:?} has width {line_width}");
+            assert!(
+                first - bleed >= top && rect("line-14")?[1] + line_height + bleed <= y + h + 1.
+            );
+            for key in [
+                "toggle", "picker", "next", "previous", "word", "line", "ayah", "recite",
+            ] {
+                let [cx, cy, cw, ch] = rect(key)?;
+                assert!(cx >= left && cx + cw <= size.0 - right);
+                assert!(cy >= top && cy + ch <= size.1 - bottom && ch >= 48.);
+                assert!(
+                    cx >= x + w - 1. || cy >= y + h - 1.,
+                    "{key} overlaps the page"
+                );
+            }
         }
         Ok(())
     }

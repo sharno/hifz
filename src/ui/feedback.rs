@@ -91,7 +91,7 @@ fn detail(correction: Correction, at: book::Location, lang: Language) -> String 
 }
 
 pub(super) fn controls(s: &Reader, lang: Language) -> El {
-    let bar = row().w_full().h(48.).center_y().gap(6.).px(4.);
+    let bar = row().w_full().h(CONTROL_HEIGHT).center_y().gap(6.).px(4.);
     if let Some((at, correction)) = s.progress.details()
         && let Some(word) = s.page.word_text(at)
     {
@@ -145,7 +145,7 @@ pub(super) fn controls(s: &Reader, lang: Language) -> El {
     let status = if let Some((at, _)) = s.visible_correction() {
         status
             .key("inspect")
-            .h(48.)
+            .h(CONTROL_HEIGHT)
             .center_y()
             .role("button")
             .label(message)
