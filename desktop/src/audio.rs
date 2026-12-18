@@ -59,12 +59,22 @@ fn listen(
     let (stream, rate, blocks, errors) = microphone()?;
     stream.play()?;
     deliver(Event::Listening);
-    engine.recite(
-        request.passage,
-        audio(stream, &request.stop, blocks, errors),
-        rate,
-        deliver,
-    )
+    let mut energy = 0.;
+    let mut count = 0;
+    let measured = audio(stream, &request.stop, blocks, errors).inspect(|block| {
+        if let Ok(samples) = block {
+            energy += samples.iter().map(|x| x * x).sum::<f32>();
+            count += samples.len();
+            if count >= rate as usize / 10 {
+                deliver(Event::Level {
+                    rms: (energy / count as f32).sqrt(),
+                });
+                energy = 0.;
+                count = 0;
+            }
+        }
+    });
+    engine.recite(request.passage, measured, rate, &deliver)
 }
 
 type Samples = Receiver<Vec<f32>>;

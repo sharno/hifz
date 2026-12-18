@@ -132,7 +132,17 @@ function recitation() {
       });
       try {
         session.subscribe(event => deliver(JSON.stringify(event)));
-        const mic = await engine.listen(session, {prepared});
+        // Average five 20 ms power readings before updating the meter.
+        let energy = 0;
+        let count = 0;
+        const mic = await engine.listen(session, {prepared, onLevel(db) {
+          energy += 10 ** (db / 10);
+          if (++count === 5) {
+            deliver(JSON.stringify({type: "level", rms: Math.sqrt(energy / count)}));
+            energy = 0;
+            count = 0;
+          }
+        }});
         if (!signal.aborted) {
           send("listening");
           await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), {once: true}));

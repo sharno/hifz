@@ -1,4 +1,5 @@
 use crate::{Host, page::*, practice::*};
+mod feedback;
 mod language;
 pub(crate) use language::Language;
 mod picker;
@@ -207,7 +208,10 @@ impl Reader {
         }
     }
     pub fn deliver(&mut self, event: Event) {
-        let previous = self.progress.clone();
+        // Meter readings arrive throughout a take, including during silence.
+        // Only recognition events can change the painted words.
+        let previous = matches!(event, Event::Position { .. } | Event::Checker { .. })
+            .then(|| self.progress.clone());
         let take = self.take;
         self.take = self.progress.receive(
             self.take,
@@ -219,8 +223,31 @@ impl Reader {
             && !self.take.active()
         {
             self.after_stop(action);
-        } else if self.progress != previous {
+        } else if previous.is_some_and(|before| self.progress != before) {
             self.redraw();
+        }
+    }
+
+    fn visible_correction(&self) -> Option<(book::Location, Correction)> {
+        match self.take {
+            Take::Listening(_, Tracking::Update(Place::Following, _), _) | Take::Review => self
+                .progress
+                .marks
+                .values()
+                .min_by_key(|(at, _)| *at)
+                .copied(),
+            Take::Listening(
+                _,
+                Tracking::Waiting
+                | Tracking::Update(Place::Finding | Place::Ambiguous | Place::Elsewhere(_), _),
+                _,
+            )
+            | Take::Ready
+            | Take::Preparing
+            | Take::Loading
+            | Take::Finishing(_)
+            | Take::Denied
+            | Take::Failed => None,
         }
     }
 
@@ -228,13 +255,28 @@ impl Reader {
         let (en, ar, ink) = match self.take {
             Take::Preparing => ("Starting microphone…", "جارٍ تشغيل الميكروفون…", MUTED),
             Take::Loading => ("Loading models…", "جارٍ تحميل نماذج التلاوة…", MUTED),
-            Take::Listening(_, Tracking::Waiting) => (
+            Take::Listening(_, Tracking::Waiting, _) => (
                 "Listening · Start reciting",
                 "أستمع إليك · ابدأ التلاوة",
                 PINE,
             ),
-            Take::Listening(_, Tracking::Finding(_)) => {
-                ("Finding your place…", "جارٍ تحديد موضعك…", MUTED)
+            Take::Listening(_, Tracking::Update(Place::Finding, _), _) => (
+                "Listening · Finding your place",
+                "أستمع إليك · جارٍ تحديد موضعك",
+                MUTED,
+            ),
+            Take::Listening(_, Tracking::Update(Place::Ambiguous, _), _) => {
+                ("Several possible matches", "أكثر من موضع محتمل", MUTED)
+            }
+            Take::Listening(_, Tracking::Update(Place::Elsewhere(at), _), _) => {
+                if let Some(chapter) = self.chapter(at.surah) {
+                    return (
+                        format!("Matched {} · Ayah {}", chapter.name, at.ayah),
+                        format!("تطابق مع {} · آية {}", chapter.arabic, at.ayah),
+                        0x945315,
+                    );
+                }
+                ("Outside this passage", "خارج المقطع المحدّد", MUTED)
             }
             Take::Finishing(_) => ("Checking recitation…", "جارٍ مراجعة التلاوة…", MUTED),
             Take::Failed => ("Please try again", "تعذّر الإكمال، حاول مجددًا", RED),
@@ -259,8 +301,8 @@ impl Reader {
                     ("All words revealed", "ظهرت كل الكلمات", MUTED)
                 }
             },
-            Take::Listening(_, Tracking::Following(_)) | Take::Review => {
-                if let Some((at, reason)) = self.progress.marks.values().min_by_key(|(at, _)| *at) {
+            Take::Listening(_, Tracking::Update(Place::Following, _), _) | Take::Review => {
+                if let Some((at, reason)) = self.visible_correction() {
                     let (en, ar) = reason.names();
                     return (
                         format!("{en} · Ayah {}, word {}", at.ayah, at.word),
@@ -363,9 +405,18 @@ fn paper(s: &Reader, width: f32, height: f32) -> El {
             }
         })
         .on_drag(move |s: &mut Reader, drag, tx| {
-            if s.page_gesture(drag, tx) == swipe::Gesture::Tap
-                && !s.take.active()
-                && let Some(line) = line_at(drag.y, drag.h)
+            if s.page_gesture(drag, tx) != swipe::Gesture::Tap {
+                return;
+            }
+            let Some(line) = line_at(drag.y, drag.h) else {
+                return;
+            };
+            let x = drag.x - (drag.w - w) * 0.5;
+            if let Some(at) = s.page.word_at(line, x * WIDTH as f32 / w)
+                && s.progress.mistaken(at)
+            {
+                s.progress.inspect(at);
+            } else if !s.take.active()
                 && let Some((id, heading)) = s.page.rows.get(line).and_then(Row::target)
             {
                 if heading && let Some(chapter) = s.chapter(id) {
@@ -431,51 +482,7 @@ fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
                 .opacity(if n == 1 { 0.3 } else { 1. })
                 .disabled(finishing || n == 1),
         );
-    let (en, ar, ink) = s.status();
-    let (toggle, toggle_ar) = if s.display == Display::Read {
-        ("Hide", "إخفاء")
-    } else {
-        ("Show", "إظهار")
-    };
-    let controls = row().w_full().center_y().gap(6.).px(4.).child(
-        label(lang.pick(en, ar), lang.pick(13., 15.), 500., ink)
-            .dir(lang.direction())
-            .grow(1.)
-            .shrink(),
-    );
-    let controls = match s.take {
-        Take::Listening(_, Tracking::Finding(delay) | Tracking::Following(delay)) => {
-            let seconds = delay.as_secs_f32();
-            let color = if seconds >= 1.0 { 0x945315 } else { MUTED };
-            controls.child(
-                label(
-                    lang.pick(
-                        format!("{seconds:.1}s delay"),
-                        format!("تأخير {seconds:.1} ث"),
-                    ),
-                    11.,
-                    500.,
-                    color,
-                )
-                .key("delay")
-                .dir(lang.direction())
-                .label(lang.pick(
-                    format!("Estimated feedback delay {seconds:.1} seconds"),
-                    format!("تأخير {seconds:.1} ثانية"),
-                )),
-            )
-        }
-        Take::Ready
-        | Take::Preparing
-        | Take::Loading
-        | Take::Listening(_, Tracking::Waiting)
-        | Take::Finishing(_)
-        | Take::Review
-        | Take::Denied
-        | Take::Failed => controls,
-    };
-    let controls =
-        controls.child(button("toggle", lang.pick(toggle, toggle_ar), Reader::toggle).w(62.));
+    let controls = feedback::controls(s, lang);
     let done = s.progress.remaining(selection).next().is_none();
     let hint = |key: &str, title: &str, arabic: &str, h| {
         button(key, lang.pick(title, arabic), move |s| s.reveal(h))
@@ -692,6 +699,8 @@ mod tests {
             id: "tail".into(),
             state: Check::Confirmed,
             reason: Mistake::OmittedWord,
+            confidence: 0.95,
+            madd: None,
             location: book::Location {
                 surah: Surah(1),
                 ayah: 1,
@@ -715,6 +724,49 @@ mod tests {
         rt.frame(0.1);
         rt.touch(1, end, x + dx, y + dy, 0.2);
         rt.frame(0.1);
+        Ok(())
+    }
+
+    #[test]
+    fn inspect_a_madd_while_listening_and_again_in_review() -> Result<()> {
+        for (locale, counts) in [
+            ("en", "Heard ≈2.7 · Aim for 4–5 counts"),
+            ("ar", "نحو 2.7 حركة · المطلوب 4–5"),
+        ] {
+            let state = Reader::new(Box::new(TestHost), Page(1), Verse::first(Surah(1)))?;
+            let mut rt = Runtime::new(state, view, (320., 569.), Env::new(false, 2.));
+            rt.set_languages([locale]);
+            rt.frame(0.);
+            tap(&mut rt, "resume", 0.01)?;
+            tap(&mut rt, "recite", 0.01)?;
+            let mark = serde_json::from_str(
+                r#"{"type":"checker","state":"confirmed","id":"1",
+                "location":{"surah":1,"ayah":1,"word":3},"errorClass":"madd_natural","confidence":0.9,
+                "madd":{"direction":"short","held":2.7,"expected":{"min":4,"max":5}}}"#,
+            )?;
+            rt.update(|s, _| {
+                s.deliver(Event::Listening);
+                s.deliver(Event::Level { rms: 0.1 });
+                s.deliver(mark);
+            });
+            rt.frame(0.);
+            assert!(rt.find("meter").is_some());
+            tap(&mut rt, "line-1", 0.01)?;
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|el| el.text.as_deref() == Some(counts))
+            );
+            assert!(matches!(rt.state.take, Take::Listening(..)));
+            tap(&mut rt, "close-correction", 0.01)?;
+            tap(&mut rt, "recite", 0.01)?;
+            rt.update(|s, _| s.deliver(Event::Finished));
+            rt.frame(0.);
+            assert!(rt.find("meter").is_none());
+            tap(&mut rt, "inspect", 0.01)?;
+            assert!(rt.find("close-correction").is_some());
+            assert_eq!(rt.state.take, Take::Review);
+        }
         Ok(())
     }
 

@@ -38,8 +38,8 @@ class RecitationTest {
                 List((samples.remaining() + 1599) / 1600) {
                     FloatArray(minOf(1600, samples.remaining())) { samples.get() / 32768f }
                 }
-            suspend fun recite(audio: List<FloatArray>): List<TilawaEvent> {
-                val session = engine.startMemorization(Passage(36, 1, 12), practicePolicy)
+            suspend fun recite(audio: List<FloatArray>, passage: Passage = Passage(36, 1, 12)): List<TilawaEvent> {
+                val session = engine.startMemorization(passage, practicePolicy)
                 return try {
                     audio.flatMap { session.pushAudio(it) } + session.end()
                 } finally {
@@ -55,6 +55,14 @@ class RecitationTest {
             assertFalse(
                 clean.filterIsInstance<TilawaEvent.Checker>().any {
                     it.state == "confirmed" && it.errorClass == "skipped_passage"
+                }
+            )
+            // The reader must be able to report a different surah even in
+            // memorization mode, where the selected passage gets priority.
+            val elsewhere = recite(clip, Passage(1, 1, 7))
+            assertTrue(
+                elsewhere.filterIsInstance<TilawaEvent.Position>().any {
+                    it.state == "locked" && it.observed.firstOrNull()?.word?.surah == 36
                 }
             )
             val cut = recite(clip.take(98) + clip.drop(159))

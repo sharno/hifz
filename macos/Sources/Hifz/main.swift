@@ -11,7 +11,7 @@ final class Recitation {
     private enum Recording {
         case idle
         case preparing
-        case listening(Microphone)
+        case listening(MeteredMicrophone)
         case finishing
     }
 
@@ -40,7 +40,12 @@ final class Recitation {
             defer { session.dispose() }
             guard case .preparing = recording else { return finish() }
             let events = session.events
-            let mic = try await engine.listen(session)
+            let mic = try await MeteredMicrophone.start(session) { [weak self, id = session.id] rms in
+                Task { @MainActor in
+                    guard let self, case .listening(let active) = self.recording, active.sessionID == id else { return }
+                    self.send(#"{"type":"level","rms":\#(rms)}"#)
+                }
+            }
             guard case .preparing = recording else {
                 _ = try await mic.stop()
                 return finish()

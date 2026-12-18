@@ -8,7 +8,7 @@ pub enum Take {
     Ready,
     Preparing,
     Loading,
-    Listening(Instant, Tracking),
+    Listening(Instant, Tracking, Meter),
     Finishing(AfterStop),
     Review,
     Denied,
@@ -25,8 +25,43 @@ pub enum AfterStop {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tracking {
     Waiting,
-    Finding(Duration),
-    Following(Duration),
+    Update(Place, Duration),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Finding,
+    Ambiguous,
+    Elsewhere(Location),
+    Following,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Meter {
+    Starting,
+    QuietSince(Instant),
+    Low,
+    Signal(usize),
+}
+
+impl Meter {
+    fn sample(self, rms: f32, now: Instant) -> Self {
+        // Roughly -50 dBFS. A short pause between words should only lower the bars.
+        let bars = [0.003, 0.01, 0.03, 0.1, 0.3]
+            .into_iter()
+            .filter(|&min| rms >= min)
+            .count();
+        if bars > 0 {
+            return Self::Signal(bars);
+        }
+        match self {
+            Self::Starting | Self::Signal(_) => Self::QuietSince(now),
+            Self::QuietSince(start) if now.duration_since(start) >= Duration::from_secs(2) => {
+                Self::Low
+            }
+            Self::QuietSince(_) | Self::Low => self,
+        }
+    }
 }
 
 impl Take {
@@ -64,6 +99,7 @@ pub struct Candidate {
 #[serde(rename_all = "lowercase")]
 pub enum Lock {
     Locked,
+    Ambiguous,
     #[serde(other)]
     Searching,
 }
@@ -127,12 +163,50 @@ impl Mistake {
             Self::ConsonantZhaDhal => ("zha / dhal", "الظاء والذال"),
             Self::ConsonantKhaHa => ("kha / ha", "الخاء والحاء"),
             Self::ConsonantShinSin => ("shin / sin", "الشين والسين"),
-            Self::MissingShadda => ("Missing shadda", "شدّة ناقصة"),
-            Self::MaddNatural => ("Madd natural", "المد الطبيعي"),
+            Self::MissingShadda => ("Double the consonant", "شدّد الحرف"),
+            Self::MaddNatural => ("Check the madd", "راجع المدّ"),
             Self::Tafkheem => ("Tafkheem", "التفخيم"),
             Self::Ghunna => ("Ghunna", "الغنّة"),
             Self::Qalqalah => ("Qalqalah", "القلقلة"),
             Self::Other => ("Check word", "راجع الكلمة"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Deserialize)]
+pub struct Counts {
+    pub min: u8,
+    pub max: u8,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Length {
+    Short,
+    Long,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Deserialize)]
+pub struct Madd {
+    pub held: f32,
+    pub expected: Counts,
+    pub direction: Length,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Correction {
+    Measured(Madd),
+    Check(Mistake),
+}
+
+impl Correction {
+    pub fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Check(reason) => reason.names(),
+            Self::Measured(madd) => match madd.direction {
+                Length::Short => ("Hold longer", "أطِل المدّ"),
+                Length::Long => ("Shorten the madd", "قصّر المدّ"),
+            },
         }
     }
 }
@@ -143,6 +217,9 @@ pub enum Event {
     Loading,
     Starting,
     Listening,
+    Level {
+        rms: f32,
+    },
     Finished,
     Failed,
     Denied,
@@ -160,6 +237,8 @@ pub enum Event {
         location: Location,
         #[serde(rename = "errorClass")]
         reason: Mistake,
+        confidence: f32,
+        madd: Option<Madd>,
         #[serde(default)]
         due: bool,
     },
@@ -211,16 +290,24 @@ impl Selection {
     }
 }
 
-#[derive(Default, PartialEq, Eq, Debug, Clone)]
+#[derive(Default, PartialEq, Debug, Clone)]
 pub struct Progress {
     pub heard: BTreeSet<Location>,
     pub hints: BTreeSet<Location>,
-    pub marks: BTreeMap<String, (Location, Mistake)>,
+    pub marks: BTreeMap<String, (Location, Correction)>,
+    pub expanded: Option<Location>,
 }
 
 impl Progress {
     pub fn mistaken(&self, at: Location) -> bool {
         self.marks.values().any(|(loc, _)| *loc == at)
+    }
+    pub fn details(&self) -> Option<(Location, Correction)> {
+        let at = self.expanded?;
+        self.marks.values().find(|(loc, _)| *loc == at).copied()
+    }
+    pub fn inspect(&mut self, at: Location) {
+        self.expanded = (self.expanded != Some(at) && self.mistaken(at)).then_some(at);
     }
     // A skip can be reported after a provisional lock on its first word.
     // Keep that word eligible even when it is already painted red.
@@ -230,7 +317,10 @@ impl Progress {
                 && ((!self.heard.contains(at) && !self.mistaken(*at))
                     || self.marks.values().any(|(loc, reason)| {
                         loc == at
-                            && matches!(reason, Mistake::OmittedWord | Mistake::SkippedPassage)
+                            && matches!(
+                                reason,
+                                Correction::Check(Mistake::OmittedWord | Mistake::SkippedPassage)
+                            )
                     }))
         })
     }
@@ -266,7 +356,22 @@ impl Progress {
         match (take, event) {
             (Take::Preparing, Loading) => Take::Loading,
             (Take::Loading, Starting) => Take::Preparing,
-            (Take::Preparing, Listening) => Take::Listening(now, Tracking::Waiting),
+            (Take::Preparing, Listening) => {
+                Take::Listening(now, Tracking::Waiting, Meter::Starting)
+            }
+            (Take::Listening(start, tracking, meter), Level { rms }) => {
+                Take::Listening(start, tracking, meter.sample(rms, now))
+            }
+            (
+                Take::Ready
+                | Take::Preparing
+                | Take::Loading
+                | Take::Finishing(_)
+                | Take::Review
+                | Take::Denied
+                | Take::Failed,
+                Level { .. },
+            ) => take,
             (Take::Finishing(_), Loading | Starting | Listening) => take,
             (_, Finished) => Take::Review,
             (_, Denied) => Take::Denied,
@@ -280,14 +385,19 @@ impl Progress {
                     withdrawn,
                 },
             ) => {
-                let candidate = observed
-                    .first()
-                    .filter(|c| matches!(state, Lock::Locked) && sel.index(c.word).is_some());
-                if let Some(candidate) = candidate {
-                    self.hear(sel, candidate);
-                }
+                let place = match (state, observed.first()) {
+                    (Lock::Locked, Some(hit)) if sel.index(hit.word).is_none() => {
+                        Place::Elsewhere(hit.word)
+                    }
+                    (Lock::Locked, Some(hit)) => {
+                        self.hear(sel, hit);
+                        Place::Following
+                    }
+                    (Lock::Ambiguous, _) => Place::Ambiguous,
+                    (Lock::Searching, _) | (Lock::Locked, None) => Place::Finding,
+                };
                 self.heard.retain(|at| !withdrawn.contains(at));
-                let Take::Listening(started, _) = take else {
+                let Take::Listening(started, _, meter) = take else {
                     return take;
                 };
                 // Sample only when Tilawa reports a position. Counting time since
@@ -295,11 +405,7 @@ impl Progress {
                 let delay = now
                     .duration_since(started)
                     .saturating_sub(Duration::from_millis(audio_ms));
-                let tracking = match candidate {
-                    Some(_) => Tracking::Following(delay),
-                    None => Tracking::Finding(delay),
-                };
-                Take::Listening(started, tracking)
+                Take::Listening(started, Tracking::Update(place, delay), meter)
             }
             (
                 Take::Listening(..) | Take::Finishing(_),
@@ -308,16 +414,28 @@ impl Progress {
                     state,
                     location,
                     reason,
+                    confidence,
+                    madd,
                     due,
                 },
             ) => {
-                if matches!(state, Check::Confirmed) || (matches!(state, Check::Suspected) && due) {
-                    if sel.index(location).is_some() {
-                        self.marks.insert(id, (location, reason));
-                    }
+                // Use Tilawa's checker threshold, never its position score. A due
+                // omission remains eligible for hints while the reader catches up.
+                let show = match state {
+                    Check::Confirmed => confidence >= 0.6,
+                    Check::Suspected => due,
+                    Check::Clear => false,
+                };
+                if show && sel.index(location).is_some() {
+                    let correction = match (reason, madd) {
+                        (Mistake::MaddNatural, Some(counts)) => Correction::Measured(counts),
+                        (reason, _) => Correction::Check(reason),
+                    };
+                    self.marks.insert(id, (location, correction));
                 } else {
                     self.marks.remove(&id);
                 }
+                self.expanded = self.expanded.filter(|&at| self.mistaken(at));
                 take
             }
             (
@@ -369,9 +487,120 @@ mod tests {
     }
     fn checker(id: &str, state: &str, due: bool, location: Location) -> Event {
         serde_json::from_value(json!({"type":"checker","state":state,"due":due,
-            "id":id,"location":location,"errorClass":"wrong_word"}))
+            "id":id,"location":location,"errorClass":"wrong_word","confidence":0.9}))
         .expect("checker payload")
     }
+    #[test]
+    fn quiet_input_waits_for_a_sustained_pause_and_resets_on_stop() {
+        let start = Instant::now();
+        let mut progress = Progress::default();
+        let sel = selection();
+        let waiting = Take::Listening(start, Tracking::Waiting, Meter::Starting);
+        let mut sample = |take, ms, rms| {
+            progress.receive(
+                take,
+                &sel,
+                Event::Level { rms },
+                start + Duration::from_millis(ms),
+            )
+        };
+        let silence = sample(waiting, 0, 0.);
+        assert_eq!(sample(silence, 1900, 0.001), silence);
+        let quiet = sample(silence, 2000, 0.001);
+        assert_eq!(quiet, Take::Listening(start, Tracking::Waiting, Meter::Low));
+        let loud = sample(quiet, 2100, 0.4);
+        assert_eq!(
+            loud,
+            Take::Listening(start, Tracking::Waiting, Meter::Signal(5))
+        );
+        assert!(matches!(
+            sample(loud, 2200, 0.),
+            Take::Listening(_, _, Meter::QuietSince(_))
+        ));
+        for take in [
+            Take::Preparing,
+            Take::Loading,
+            Take::Finishing(AfterStop::Review),
+            Take::Review,
+            Take::Ready,
+            Take::Denied,
+            Take::Failed,
+        ] {
+            assert_eq!(sample(take, 2300, 0.5), take);
+        }
+    }
+
+    #[test]
+    fn off_page_and_ambiguous_matches_leave_the_selected_passage_hidden() {
+        let now = Instant::now();
+        let mut progress = Progress::default();
+        let sel = selection();
+        let listening = Take::Listening(now, Tracking::Waiting, Meter::Signal(2));
+        let other = Location {
+            surah: Surah(36),
+            ayah: 3,
+            word: 1,
+        };
+        for (state, place) in [
+            (Lock::Ambiguous, Place::Ambiguous),
+            (Lock::Searching, Place::Finding),
+            (Lock::Locked, Place::Elsewhere(other)),
+        ] {
+            let event = Event::Position {
+                audio_ms: 0,
+                state,
+                withdrawn: vec![],
+                observed: vec![Candidate {
+                    word: other,
+                    span: Span {
+                        start: at(1),
+                        end: other,
+                    },
+                }],
+            };
+            assert_eq!(
+                progress.receive(listening, &sel, event, now),
+                Take::Listening(
+                    now,
+                    Tracking::Update(place, Duration::ZERO),
+                    Meter::Signal(2)
+                )
+            );
+            assert!(progress.heard.is_empty());
+        }
+    }
+
+    #[test]
+    fn confidence_and_self_correction_control_the_selected_note() -> serde_json::Result<()> {
+        let mut p = Progress::default();
+        let now = Instant::now();
+        let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
+        let sel = selection();
+        for (state, confidence, visible) in [
+            ("confirmed", 0.2, false),
+            ("suspected", 0.99, false),
+            ("confirmed", 0.95, true),
+            ("resolved", 0.95, false),
+        ] {
+            let event = serde_json::from_value(json!({
+                "type":"checker","id":"shadda","state":state,"errorClass":"missing_shadda",
+                "confidence":confidence,"location":at(2)
+            }))?;
+            p.receive(listening, &sel, event, now);
+            assert_eq!(p.mistaken(at(2)), visible);
+            if visible {
+                p.inspect(at(2));
+                assert_eq!(
+                    p.details(),
+                    Some((at(2), Correction::Check(Mistake::MissingShadda)))
+                );
+            } else {
+                assert!(p.expanded.is_none());
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn hints_stop_at_the_line_and_the_end() {
         let sel = selection();
@@ -390,7 +619,7 @@ mod tests {
         let sel = selection();
         let mut p = Progress::default();
         let now = Instant::now();
-        let listening = Take::Listening(now, Tracking::Waiting);
+        let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
         for state in ["acquiring", "ambiguous", "lost"] {
             p.receive(listening, &sel, position(state, &[]), now);
             assert_eq!(p, Progress::default());
@@ -440,9 +669,11 @@ mod tests {
             state,
             location: word(3, 1),
             reason: Mistake::SkippedPassage,
+            confidence: 0.95,
+            madd: None,
             due,
         };
-        let listening = Take::Listening(now, Tracking::Waiting);
+        let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
         p.receive(listening, &sel, skipped(Check::Suspected, true), now);
         let mut single = p.clone();
         single.reveal(&sel, Hint::Word);
@@ -466,7 +697,7 @@ mod tests {
     fn restart_clips_ayah_spans_and_ignores_earlier_marks() {
         let sel = Selection::from_word(selection().words.into_iter(), at(3)).expect("restart");
         let now = Instant::now();
-        let listening = Take::Listening(now, Tracking::Waiting);
+        let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
         let mut p = Progress::default();
         p.receive(listening, &sel, position("locked", &[]), now);
         p.receive(
@@ -483,7 +714,7 @@ mod tests {
     fn resolving_an_omission_restores_the_next_hint() {
         let sel = selection();
         let now = Instant::now();
-        let listening = Take::Listening(now, Tracking::Waiting);
+        let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
         let mut p = Progress::default();
         p.reveal(&sel, Hint::Word);
         p.receive(listening, &sel, position("locked", &[]), now);
@@ -492,6 +723,8 @@ mod tests {
             state,
             location: at(2),
             reason: Mistake::OmittedWord,
+            confidence: 0.95,
+            madd: None,
             due: true,
         };
         p.receive(listening, &sel, omission(Check::Suspected), now);
@@ -504,7 +737,7 @@ mod tests {
         let sel = selection();
         let mut p = Progress::default();
         let now = Instant::now();
-        let listening = Take::Listening(now, Tracking::Waiting);
+        let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
         for (id, state, due, loc, expected) in [
             ("a", "suspected", false, at(2), 0),
             ("outside", "confirmed", true, at(7), 0),
@@ -523,7 +756,7 @@ mod tests {
     fn stop_during_startup_does_not_restart_listening() {
         let mut p = Progress::default();
         let now = Instant::now();
-        let listening = Take::Listening(now, Tracking::Waiting);
+        let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
         let sel = selection();
         let finishing = Take::Finishing(AfterStop::Review);
         for (take, event, expected) in [
@@ -546,7 +779,7 @@ mod tests {
         let mut p = Progress::default();
         let sel = selection();
         let start = Instant::now();
-        let listening = Take::Listening(start, Tracking::Waiting);
+        let listening = Take::Listening(start, Tracking::Waiting, Meter::Starting);
         let finishing = Take::Finishing(AfterStop::Review);
         let locked = p.receive(
             listening,
@@ -556,7 +789,11 @@ mod tests {
         );
         assert_eq!(
             locked,
-            Take::Listening(start, Tracking::Following(Duration::from_millis(1350)))
+            Take::Listening(
+                start,
+                Tracking::Update(Place::Following, Duration::from_millis(1350)),
+                Meter::Starting
+            )
         );
         let lost = p.receive(
             locked,
@@ -566,11 +803,19 @@ mod tests {
         );
         assert_eq!(
             lost,
-            Take::Listening(start, Tracking::Finding(Duration::from_millis(1500)))
+            Take::Listening(
+                start,
+                Tracking::Update(Place::Finding, Duration::from_millis(1500)),
+                Meter::Starting
+            )
         );
         assert_eq!(
             p.receive(listening, &sel, position("locked", &[]), start),
-            Take::Listening(start, Tracking::Following(Duration::ZERO))
+            Take::Listening(
+                start,
+                Tracking::Update(Place::Following, Duration::ZERO),
+                Meter::Starting
+            )
         );
         assert_eq!(
             p.receive(finishing, &sel, position("locked", &[]), start),

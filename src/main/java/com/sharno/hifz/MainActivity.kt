@@ -2,12 +2,17 @@ package com.sharno.hifz
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Bundle
 import android.util.Log
 import dev.rune.RuneActivity
 import dev.tilawa.Passage
 import dev.tilawa.Tilawa
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlin.math.sqrt
 
 class MainActivity : RuneActivity() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -67,17 +72,52 @@ class MainActivity : RuneActivity() {
         try {
             if (stop.isCompleted) return
             coroutineScope {
-                val events = launch(start = CoroutineStart.UNDISPATCHED) {
-                    session.events.collect { deliver(it.json) }
+                // Keep capture independent of inference. Stop closes the channel
+                // after the current read, so the last word still reaches Tilawa.
+                val blocks = Channel<FloatArray>(40)
+                launch(Dispatchers.IO) {
+                    try {
+                        capture(stop, blocks)
+                    } finally {
+                        blocks.close()
+                    }
                 }
-                val mic = session.listen()
-                deliver("""{"type":"listening"}""")
-                stop.await()
-                mic.stop()
-                events.join()
+                for (samples in blocks) {
+                    session.pushAudio(samples).forEach { deliver(it.json) }
+                }
+                session.end().forEach { deliver(it.json) }
             }
         } finally {
             session.dispose()
+        }
+    }
+
+    private suspend fun capture(stop: Deferred<Unit>, blocks: Channel<FloatArray>) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Microphone permission revoked")
+        }
+        val rate = 16_000
+        val mono = AudioFormat.CHANNEL_IN_MONO
+        val format = AudioFormat.ENCODING_PCM_16BIT
+        val bytes = maxOf(rate, AudioRecord.getMinBufferSize(rate, mono, format))
+        val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, mono, format, bytes)
+        try {
+            check(input.state == AudioRecord.STATE_INITIALIZED)
+            if (stop.isCompleted) return
+            input.startRecording()
+            check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            withContext(Dispatchers.Main) { deliver("""{"type":"listening"}""") }
+            val pcm = ShortArray(rate / 10)
+            while (currentCoroutineContext().isActive && !stop.isCompleted) {
+                val count = input.read(pcm, 0, pcm.size)
+                check(count > 0) { "Microphone read failed ($count)" }
+                val samples = FloatArray(count) { pcm[it] / 32768f }
+                val rms = sqrt(samples.sumOf { it.toDouble() * it } / count)
+                withContext(Dispatchers.Main) { deliver("""{"type":"level","rms":$rms}""") }
+                check(blocks.trySend(samples).isSuccess) { "Audio queue full" }
+            }
+        } finally {
+            input.release()
         }
     }
 

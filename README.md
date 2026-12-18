@@ -17,7 +17,11 @@ Hifz uses Arabic on Arabic-language devices and English elsewhere. Choose **Sett
 5. Hold a word or its hidden bar to reset practice from there. The dark green bar marks the starting word. Tap **Recite** to begin. The bookmark saves the ayah, so reopening the app starts at the beginning of that ayah.
 6. Tap **Stop** to review the current take. Turning a page or choosing a new starting word also stops the microphone and clears the previous take.
 
-The first recitation loads the models. Wait for **Listening** to start. **Following** means Hifz has matched your place. **Finding your place** means it is still searching. The small delay estimate compares the latest position’s audio timestamp with the time it appeared. It updates on new positions, turns amber at one second and includes the model’s normal recognition delay.
+The first recitation loads the models. Wait for **Listening** to start. The five bars show microphone input. **Low mic level** appears after two quiet seconds and clears as soon as the input rises. Pauses can trigger it too.
+
+**Following** means Hifz has matched your place. **Several possible matches** means the words fit multiple passages. Keep reciting to help narrow it down. If Hifz matches another passage, it names the surah and ayah and leaves your page in place. The delay estimate compares the latest position’s audio timestamp with the time it appeared. It turns amber at one second and includes the model’s recognition delay.
+
+Tap an underlined word or its correction message during recitation or review. A short madd can show the estimated duration and the target range in counts. A missing shadda has its own prompt. Hifz uses recognition confidence to filter corrections, and removes a flag when the model withdraws it. These are practice suggestions and can be wrong.
 
 Recognition is fallible. A word without a warning can still be incorrect. Hifz saves your bookmark, never your audio. The microphone stops when the app goes into the background.
 

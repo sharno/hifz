@@ -201,6 +201,19 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    pub fn word_text(&self, at: Location) -> Option<&str> {
+        let index = self.selection.index(at)?;
+        let (line, _) = self.selection.words.get(index)?;
+        self.rows
+            .get(*line)?
+            .content
+            .runs()
+            .iter()
+            .find_map(|run| match &run.piece {
+                Piece::Word(loc, text) if *loc == at => Some(text.as_str()),
+                Piece::Word(..) | Piece::Marker => None,
+            })
+    }
     pub fn word_at(&self, line: usize, x: f32) -> Option<Location> {
         let content = &self.rows.get(line)?.content;
         self.geometry
@@ -370,9 +383,19 @@ impl Geometry {
                         }
                         Style::Mistake | Style::HintedMistake => {
                             pill(&mut pix, left + pad, right - pad, y, y * 0.86, 0xfbe1d9);
-                            if *style == Style::HintedMistake {
-                                pill(&mut pix, left + pad, right - pad, y * 1.86, y * 0.08, GOLD);
-                            }
+                            let underline = if *style == Style::HintedMistake {
+                                GOLD
+                            } else {
+                                RED
+                            };
+                            pill(
+                                &mut pix,
+                                left + pad,
+                                right - pad,
+                                y * 1.89,
+                                y * 0.055,
+                                underline,
+                            );
                             Some(RED)
                         }
                         Style::Plain => Some(INK),
