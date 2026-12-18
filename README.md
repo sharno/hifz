@@ -56,6 +56,13 @@ bun run --cwd web test
 bun run --cwd web test:elm
 ```
 
+The Elm tests replay real Yā-Sīn recitations and expect the same reader state as the Rust core after every Tilawa event. After changing the practice rules in Rust, record them again with the desktop runtime staged in `build/native`:
+
+```sh
+cargo run --locked -p xtask -- clip
+cargo run --locked --release -p hifz-desktop --example replay -- --record=web/tests build/native build/generated/clip/yasin.wav full
+```
+
 ## Windows and Linux
 
 Windows and Linux use Rune's native window and renderer. A Rust worker captures audio with CPAL, runs both models using native ONNX Runtime and hosts Tilawa's embedded SDK in QuickJS. Both downloads include the full Mushaf and work offline.

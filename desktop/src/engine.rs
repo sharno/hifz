@@ -177,6 +177,20 @@ impl Engine {
         rate: u32,
         mut deliver: impl FnMut(Event),
     ) -> Result<()> {
+        self.recite_raw(passage, audio, rate, |event| {
+            deliver(serde_json::from_value(event)?);
+            Ok(())
+        })
+    }
+
+    /// Like `recite`, with each event as Tilawa sent it. The replay records these.
+    pub fn recite_raw(
+        &self,
+        passage: Passage,
+        audio: impl Iterator<Item = Result<Vec<f32>>>,
+        rate: u32,
+        mut deliver: impl FnMut(serde_json::Value) -> Result<()>,
+    ) -> Result<()> {
         self.0.with(|ctx| {
             let begin: Function = ctx.globals().get("begin")?;
             let session: Object = begin
@@ -191,10 +205,9 @@ impl Engine {
                     .and_then(|p| p.finish::<String>())
                     .catch(&ctx)
                     .map_err(|e| anyhow::anyhow!("{e}"))?;
-                serde_json::from_str::<Vec<Event>>(&events)?
+                serde_json::from_str::<Vec<serde_json::Value>>(&events)?
                     .into_iter()
-                    .for_each(&mut deliver);
-                Ok(())
+                    .try_for_each(&mut deliver)
             };
             let result = audio
                 .into_iter()

@@ -5,10 +5,12 @@
 //! cargo run --release -p hifz-desktop --example replay -- build/native build/generated/clip/yasin.wav lite full
 use anyhow::{Context, Result, ensure};
 use book::{Location, Surah};
-use hifz::practice::{Event, Lock, Meter, Progress, Selection, Take, Tracking};
+use hifz::practice::{Event, Lock, Meter, Place, Progress, Selection, Take, Tracking};
 use hifz_desktop::engine::{Engine, Model, Passage};
+use rune_time::Duration;
 use rune_time::Instant;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{cell::Cell, collections::BTreeMap, env, fs, path::Path, time};
 
 const BLOCK: usize = 1600; // 100 ms at 16 kHz
@@ -110,13 +112,21 @@ struct Report {
     hidden_again: usize,
     marks: Vec<String>,
     events: Vec<(u64, Location)>,
+    recording: Value,
 }
 
 fn main() -> Result<()> {
-    let args: Vec<String> = env::args().skip(1).collect();
+    // --record=<dir> saves the Full model's events and reader states as Elm fixtures.
+    let (record, args): (Vec<String>, Vec<String>) = env::args()
+        .skip(1)
+        .partition(|a| a.starts_with("--record="));
+    let record = record
+        .first()
+        .map(|a| Path::new(&a["--record=".len()..]).to_owned());
     let [root, clip, models @ ..] = args.as_slice() else {
-        anyhow::bail!("usage: replay <runtime root> <yasin.wav> [lite] [full]");
+        anyhow::bail!("usage: replay [--record=<dir>] <runtime root> <yasin.wav> [lite] [full]");
     };
+    let mut recordings = Vec::new();
     let root = Path::new(root);
     let reference: Reference =
         serde_json::from_slice(&fs::read(root.join("book/offline/reference/ref-v3.json"))?)?;
@@ -203,7 +213,14 @@ fn main() -> Result<()> {
                     .collect();
                 println!("{:<26} unsaid: {}", "", list.join(" "));
             }
+            if matches!(model, Model::Full) {
+                recordings.push(report.recording);
+            }
         }
+    }
+    if let Some(dir) = record {
+        ensure!(!recordings.is_empty(), "--record needs the full model");
+        write_fixtures(&dir, &recordings)?;
     }
     Ok(())
 }
@@ -269,7 +286,8 @@ fn run(
     let recited_here = |at: Location| -> bool {
         onsets.is_none_or(|o| o.get(&at).is_some_and(|&ms| kept_at(&kept, ms)))
     };
-    let mut observe = |event: Event, report: &mut Report| {
+    let mut recording = Recording::default();
+    let mut observe = |raw: Value, event: Event, report: &mut Report| {
         let at_ms = clock.get();
         if let Event::Position {
             state: Lock::Locked,
@@ -283,7 +301,15 @@ fn run(
                 report.lock_ms = Some(at_ms - offset);
             }
         }
-        take = progress.receive(take, &selection, event, now);
+        // Session time, so the reported delay is how far Tilawa lags the audio.
+        let session_ms = at_ms - offset;
+        take = progress.receive(
+            take,
+            &selection,
+            event,
+            now + Duration::from_millis(session_ms),
+        );
+        recording.step(session_ms, trim(raw), snapshot(take, &progress, &selection));
         for &(_, at) in &selection.words {
             match (
                 progress.shown(&selection, at),
@@ -310,12 +336,160 @@ fn run(
             }
         }
     };
-    engine.recite(passage, audio, 16000, |event| observe(event, &mut report))?;
-    observe(Event::Finished, &mut report);
+    engine.recite_raw(passage, audio, 16000, |raw| {
+        let event = serde_json::from_value(raw.clone())?;
+        observe(raw, event, &mut report);
+        Ok(())
+    })?;
+    observe(json!({"type": "finished"}), Event::Finished, &mut report);
     report.marks = progress
         .marks
         .values()
         .map(|(at, c)| format!("{}:{}={}", at.ayah, at.word, c.names().0))
         .collect();
+    report.recording = json!({
+        "name": scenario.name,
+        "start": scenario.start,
+        "words": selection.words.iter().map(|(_, at)| at).collect::<Vec<_>>(),
+        "steps": recording.steps,
+        "checkpoints": recording.checkpoints,
+    });
     Ok(report)
+}
+
+/// What the reader shows after an event. The web app must reach the same state
+/// from the same events.
+#[derive(PartialEq)]
+struct Snapshot {
+    stage: String,
+    shown: Vec<String>,
+    marks: Vec<String>,
+}
+
+/// Tilawa's events for one scenario and the reader states they produced.
+#[derive(Default)]
+struct Recording {
+    steps: Vec<Value>,
+    checkpoints: Vec<Value>,
+    last: Option<Snapshot>,
+}
+
+impl Recording {
+    /// Keeps a checkpoint only when the state changed, so fixtures stay small.
+    fn step(&mut self, ms: u64, event: Value, snapshot: Snapshot) {
+        self.steps.push(json!({"ms": ms, "event": event}));
+        if self.last.as_ref() != Some(&snapshot) {
+            self.checkpoints.push(json!({
+                "after": self.steps.len() - 1,
+                "stage": snapshot.stage,
+                "shown": snapshot.shown,
+                "marks": snapshot.marks,
+            }));
+            self.last = Some(snapshot);
+        }
+    }
+}
+
+fn key(at: Location) -> String {
+    format!("{}:{}:{}", at.surah.0, at.ayah, at.word)
+}
+
+fn snapshot(take: Take, progress: &Progress, selection: &Selection) -> Snapshot {
+    let place = |place: Place| match place {
+        Place::Finding => "finding".to_owned(),
+        Place::Ambiguous => "ambiguous".to_owned(),
+        Place::Elsewhere(at) => format!("elsewhere {}", key(at)),
+        Place::Following => "following".to_owned(),
+    };
+    let stage = match take {
+        Take::Ready => "ready".to_owned(),
+        Take::Preparing => "preparing".to_owned(),
+        Take::Loading => "loading".to_owned(),
+        Take::Listening(_, Tracking::Waiting, _) => "waiting".to_owned(),
+        Take::Listening(_, Tracking::Update(at, delay), _) => {
+            format!("{} {}", place(at), delay.as_millis())
+        }
+        Take::Finishing(_) => "finishing".to_owned(),
+        Take::Review => "review".to_owned(),
+        Take::Denied => "denied".to_owned(),
+        Take::Failed => "failed".to_owned(),
+    };
+    let mut marks: Vec<String> = progress
+        .marks
+        .values()
+        .map(|(at, c)| format!("{} {}", key(*at), c.names().0))
+        .collect();
+    marks.sort();
+    Snapshot {
+        stage,
+        shown: selection
+            .words
+            .iter()
+            .filter(|(_, at)| progress.shown(selection, *at))
+            .map(|(_, at)| key(*at))
+            .collect(),
+        marks,
+    }
+}
+
+/// Drops what neither reader uses: alternative candidates and diagnostics.
+fn trim(event: Value) -> Value {
+    match event {
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .filter(|(name, _)| {
+                    [
+                        "type",
+                        "state",
+                        "timeMs",
+                        "observed",
+                        "withdrawn",
+                        "id",
+                        "errorClass",
+                        "confidence",
+                        "location",
+                        "due",
+                        "madd",
+                        "rms",
+                    ]
+                    .contains(&name.as_str())
+                })
+                .map(|(name, value)| match (name.as_str(), value) {
+                    ("observed", Value::Array(candidates)) => (
+                        name,
+                        Value::Array(
+                            candidates
+                                .into_iter()
+                                .take(1)
+                                .map(|c| json!({"word": c["word"], "span": c["span"]}))
+                                .collect(),
+                        ),
+                    ),
+                    (_, value) => (name, value),
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// Writes the recordings as an Elm module, since elm-test cannot read files.
+fn write_fixtures(dir: &Path, recordings: &[Value]) -> Result<()> {
+    let entries: Vec<String> = recordings
+        .iter()
+        .map(|r| {
+            let text = serde_json::to_string(r)?;
+            Ok(format!(
+                "\"{}\"",
+                text.replace('\\', "\\\\").replace('"', "\\\"")
+            ))
+        })
+        .collect::<Result<_>>()?;
+    let module = format!(
+        "module Replays exposing (recordings)\n\n{{-| Generated by desktop/examples/replay.rs --record. Do not edit.\n-}}\n\n\nrecordings : List String\nrecordings =\n    [ {}\n    ]\n",
+        entries.join("\n    , ")
+    );
+    fs::write(dir.join("Replays.elm"), module)?;
+    Ok(())
 }
