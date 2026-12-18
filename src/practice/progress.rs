@@ -6,6 +6,30 @@ use std::{
     ops::ControlFlow,
 };
 
+/// How long Tilawa stays on a word before it shows. Tilawa reports a word a few
+/// hundred milliseconds into it, so this is about when a short word ends.
+/// Waiting for the next word instead hid the last word through every pause.
+const DWELL: Duration = Duration::from_millis(400);
+
+/// The word Tilawa is on. Tilawa reports a word from its first sound.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Saying {
+    /// Tilawa reached the word at this time.
+    Started(Location, Instant),
+    /// Tilawa stayed on it for `DWELL`, so it shows. It counts as recited only
+    /// once the next lock covers it or the take ends: Tilawa sometimes locks on
+    /// a word briefly before noticing the reciter skipped past it.
+    Ripe(Location),
+}
+
+impl Saying {
+    fn at(self) -> Location {
+        match self {
+            Self::Started(at, _) | Self::Ripe(at) => at,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 enum Phase {
     #[default]
@@ -19,9 +43,7 @@ enum Phase {
 pub struct Progress {
     /// Words said and moved past.
     recited: BTreeSet<Location>,
-    /// The word being said. Tilawa reports a word from its first sound, so it
-    /// shows only once the next word starts or the take ends.
-    saying: Option<Location>,
+    saying: Option<Saying>,
     /// Open wrong- and extra-word suspicions. Their words wait for Tilawa's verdict.
     suspected: BTreeMap<String, Location>,
     /// Words the reciter corrected on their own.
@@ -37,9 +59,12 @@ impl Progress {
     /// in reading order: words recited after a skipped passage wait until the
     /// reciter goes back or stops, so nothing flashes up and hides again.
     pub fn shown(&self, sel: &Selection, at: Location) -> bool {
-        self.recited.contains(&at)
+        self.said(at)
             && !self.suspected.values().any(|loc| *loc == at)
             && (self.phase == Phase::Review || self.frontier(sel).is_none_or(|end| at < end))
+    }
+    fn said(&self, at: Location) -> bool {
+        self.recited.contains(&at) || self.saying == Some(Saying::Ripe(at))
     }
     /// The first recited word after a skip, if any. A skip is a run of two or more
     /// unsaid words, or one Tilawa reported. Tilawa takes a few words to report
@@ -54,7 +79,7 @@ impl Progress {
             .map(|(_, at)| *at)
             .filter(|at| *at >= sel.recall)
             .try_fold(None, |run: Option<(usize, bool)>, at| {
-                let said = self.recited.contains(&at) || self.hints.contains(&at);
+                let said = self.said(at) || self.hints.contains(&at);
                 match (said, run) {
                     (true, Some((n, flagged))) if n >= 2 || flagged => ControlFlow::Break(at),
                     (true, _) => ControlFlow::Continue(Some((0, false))),
@@ -117,7 +142,7 @@ impl Progress {
         sel.words.iter().copied().filter(|(_, at)| {
             *at >= sel.recall
                 && !self.hints.contains(at)
-                && ((!self.recited.contains(at) && !self.mistaken(*at))
+                && ((!self.said(*at) && !self.mistaken(*at))
                     || self.mark(*at).is_some_and(|c| c.slip() == Slip::Missing))
         })
     }
@@ -139,7 +164,7 @@ impl Progress {
     }
     // A relocation skips words: only the locked run itself counts as recited,
     // and the word it ends in is still being said.
-    fn follow(&mut self, sel: &Selection, hit: &Candidate) {
+    fn follow(&mut self, sel: &Selection, hit: &Candidate, now: Instant) {
         let Span { start, .. } = hit.span;
         self.recited.extend(
             sel.words
@@ -147,10 +172,20 @@ impl Progress {
                 .map(|(_, loc)| *loc)
                 .filter(|loc| (start..hit.word).contains(loc) && *loc >= sel.recall),
         );
-        self.saying = Some(hit.word);
+        self.saying = match self.saying {
+            Some(saying) if saying.at() == hit.word => Some(saying),
+            _ => Some(Saying::Started(hit.word, now)),
+        };
+    }
+    fn ripen(&mut self, now: Instant) {
+        if let Some(Saying::Started(at, since)) = self.saying
+            && now.duration_since(since) >= DWELL
+        {
+            self.saying = Some(Saying::Ripe(at));
+        }
     }
     fn settle(&mut self) {
-        self.recited.extend(self.saying.take());
+        self.recited.extend(self.saying.take().map(Saying::at));
         self.suspected.clear();
         self.phase = Phase::Review;
     }
@@ -197,6 +232,8 @@ impl Progress {
                 Take::Listening(now, Tracking::Waiting, Meter::Starting)
             }
             (Take::Listening(start, tracking, meter), Level { rms }) => {
+                // Microphone levels arrive steadily, so they time the dwell.
+                self.ripen(now);
                 Take::Listening(start, tracking, meter.sample(rms, now))
             }
             (
@@ -230,14 +267,15 @@ impl Progress {
                         Place::Elsewhere(hit.word)
                     }
                     (Lock::Locked, Some(hit)) => {
-                        self.follow(sel, hit);
+                        self.follow(sel, hit, now);
                         Place::Following
                     }
                     (Lock::Ambiguous, _) => Place::Ambiguous,
                     (Lock::Searching, _) | (Lock::Locked, None) => Place::Finding,
                 };
                 self.recited.retain(|at| !withdrawn.contains(at));
-                self.saying = self.saying.filter(|at| !withdrawn.contains(at));
+                self.saying = self.saying.filter(|s| !withdrawn.contains(&s.at()));
+                self.ripen(now);
                 let Take::Listening(started, _, meter) = take else {
                     return take;
                 };

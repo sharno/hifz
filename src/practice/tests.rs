@@ -507,3 +507,29 @@ fn one_missed_word_does_not_hold_the_page() {
     );
     assert!(p.missing(at(2)) && !p.missing(at(3)));
 }
+#[test]
+fn a_word_shows_after_a_short_dwell_even_through_a_pause() {
+    let sel = selection();
+    let now = Instant::now();
+    let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
+    let ms = |ms| now + Duration::from_millis(ms);
+    let mut p = Progress::default();
+    p.receive(listening, &sel, locked(at(1), at(2)), now);
+    // Reporting the same word again keeps when it started.
+    p.receive(listening, &sel, locked(at(1), at(2)), ms(300));
+    p.receive(listening, &sel, Event::Level { rms: 0. }, ms(399));
+    assert_eq!(shown(&p, &sel), BTreeSet::from([at(1)]));
+    p.receive(listening, &sel, Event::Level { rms: 0. }, ms(400));
+    assert_eq!(shown(&p, &sel), BTreeSet::from([at(1), at(2)]));
+    // It stays once the next lock covers it.
+    let mut covered = p.clone();
+    covered.receive(listening, &sel, locked(at(2), at(3)), ms(450));
+    assert_eq!(shown(&covered, &sel), BTreeSet::from([at(1), at(2)]));
+    // Tilawa may lock on a word before noticing the reciter skipped past it.
+    let mut jumped = p.clone();
+    jumped.receive(listening, &sel, locked(at(4), at(5)), ms(450));
+    assert_eq!(shown(&jumped, &sel), BTreeSet::from([at(1)]));
+    // A withdrawn word hides again.
+    p.receive(listening, &sel, position("lost", &[at(2)]), ms(500));
+    assert_eq!(shown(&p, &sel), BTreeSet::from([at(1)]));
+}

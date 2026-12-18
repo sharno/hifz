@@ -11,7 +11,13 @@ use rune_time::Duration;
 use rune_time::Instant;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{cell::Cell, collections::BTreeMap, env, fs, path::Path, time};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    env, fs,
+    path::Path,
+    time,
+};
 
 const BLOCK: usize = 1600; // 100 ms at 16 kHz
 const BLOCK_MS: u64 = 100;
@@ -102,12 +108,21 @@ const SCENARIOS: [Scenario; 8] = [
 /// Onset of each word, in clip milliseconds: when the clean take first locked on it.
 type Onsets = BTreeMap<Location, u64>;
 
+/// The reader state a replay feeds, shared by the audio and Tilawa callbacks.
+struct Replay {
+    take: Take,
+    progress: Progress,
+    report: Report,
+    recording: Recording,
+}
+
 #[derive(Default)]
 struct Report {
     lock_ms: Option<u64>,
     first_shown_ms: Option<u64>,
     shown: BTreeMap<Location, u64>,
-    early: Vec<String>,
+    /// The longest a word took to show after the clean take first reached it.
+    wait_ms: u64,
     unsaid: Vec<Location>,
     hidden_again: usize,
     marks: Vec<String>,
@@ -184,7 +199,7 @@ fn main() -> Result<()> {
         );
         println!(
             "{:<26} {:>6} {:>7} {:>6} {:>7} {:>6} {:>5}  marks",
-            "scenario", "lock", "1st", "early", "unsaid", "flick", "shown"
+            "scenario", "lock", "1st", "wait", "unsaid", "flick", "shown"
         );
         for scenario in &SCENARIOS {
             let report = run(&engine, &words, &blocks, scenario, Some(&onsets))?;
@@ -196,15 +211,12 @@ fn main() -> Result<()> {
                 scenario.name,
                 secs(report.lock_ms),
                 secs(report.first_shown_ms),
-                report.early.len(),
+                secs(Some(report.wait_ms)),
                 report.unsaid.len(),
                 report.hidden_again,
                 format!("{}/{}", report.shown.len(), said),
                 report.marks.join(" "),
             );
-            if !report.early.is_empty() {
-                println!("{:<26} early: {}", "", report.early.join(" "));
-            }
             if !report.unsaid.is_empty() {
                 let list: Vec<String> = report
                     .unsaid
@@ -269,26 +281,28 @@ fn run(
     };
     // Clip time of the block whose push produced the current events.
     let clock = Cell::new(0u64);
+    // Time the reciter spent reciting: the kept audio, without the cut.
+    let session = Cell::new(0u64);
     let offset = kept.first().map_or(0, |&i| i as u64 * BLOCK_MS);
-    let audio = kept.iter().map(|&i| {
-        clock.set((i as u64 + 1) * BLOCK_MS);
-        Ok(blocks[i].to_vec())
-    });
     let now = Instant::now();
-    let mut take = Take::Listening(now, Tracking::Waiting, Meter::Starting);
-    let mut progress = Progress::default();
-    let mut report = Report::default();
-    // A word's onset is the start of the next word in the clean take: it was finished then.
-    let finished = |at: Location| -> Option<u64> {
-        let next = words.iter().find(|w| **w > at)?;
-        onsets?.get(next).copied()
-    };
+    let state = RefCell::new(Replay {
+        take: Take::Listening(now, Tracking::Waiting, Meter::Starting),
+        progress: Progress::default(),
+        report: Report::default(),
+        recording: Recording::default(),
+    });
     let recited_here = |at: Location| -> bool {
         onsets.is_none_or(|o| o.get(&at).is_some_and(|&ms| kept_at(&kept, ms)))
     };
-    let mut recording = Recording::default();
-    let mut observe = |raw: Value, event: Event, report: &mut Report| {
+    let observe = |raw: Value, event: Event| {
         let at_ms = clock.get();
+        let mut guard = state.borrow_mut();
+        let Replay {
+            take,
+            progress,
+            report,
+            recording,
+        } = &mut *guard;
         if let Event::Position {
             state: Lock::Locked,
             observed,
@@ -302,14 +316,14 @@ fn run(
             }
         }
         // Session time, so the reported delay is how far Tilawa lags the audio.
-        let session_ms = at_ms - offset;
-        take = progress.receive(
-            take,
+        let session_ms = session.get();
+        *take = progress.receive(
+            *take,
             &selection,
             event,
             now + Duration::from_millis(session_ms),
         );
-        recording.step(session_ms, trim(raw), snapshot(take, &progress, &selection));
+        recording.step(session_ms, trim(raw), snapshot(*take, progress, &selection));
         for &(_, at) in &selection.words {
             match (
                 progress.shown(&selection, at),
@@ -318,11 +332,8 @@ fn run(
                 (true, false) => {
                     report.shown.insert(at, at_ms);
                     report.first_shown_ms.get_or_insert(at_ms - offset);
-                    // Tilawa's onsets vary by a block or two between runs; ignore that jitter.
-                    if let Some(done) = finished(at).filter(|&done| at_ms + 250 < done) {
-                        report
-                            .early
-                            .push(format!("{}:{}-{}ms", at.ayah, at.word, done - at_ms));
+                    if let Some(&onset) = onsets.and_then(|o| o.get(&at)) {
+                        report.wait_ms = report.wait_ms.max(at_ms.saturating_sub(onset));
                     }
                     if !recited_here(at) {
                         report.unsaid.push(at);
@@ -336,12 +347,27 @@ fn run(
             }
         }
     };
+    // Like the desktop host, report each block's level before Tilawa hears it.
+    let audio = kept.iter().enumerate().map(|(k, &i)| {
+        clock.set((i as u64 + 1) * BLOCK_MS);
+        session.set((k as u64 + 1) * BLOCK_MS);
+        let block = blocks[i];
+        let rms = (block.iter().map(|x| x * x).sum::<f32>() / block.len() as f32).sqrt();
+        observe(json!({"type": "level", "rms": rms}), Event::Level { rms });
+        Ok(block.to_vec())
+    });
     engine.recite_raw(passage, audio, 16000, |raw| {
         let event = serde_json::from_value(raw.clone())?;
-        observe(raw, event, &mut report);
+        observe(raw, event);
         Ok(())
     })?;
-    observe(json!({"type": "finished"}), Event::Finished, &mut report);
+    observe(json!({"type": "finished"}), Event::Finished);
+    let Replay {
+        progress,
+        mut report,
+        recording,
+        ..
+    } = state.into_inner();
     report.marks = progress
         .marks
         .values()

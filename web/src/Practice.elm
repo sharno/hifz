@@ -262,15 +262,43 @@ type Phase
     | Settled
 
 
+{-| How long Tilawa stays on a word before it shows, in milliseconds. Tilawa
+reports a word a few hundred milliseconds into it, so this is about when a
+short word ends. Waiting for the next word instead hid the last word through
+every pause.
+-}
+dwell : Float
+dwell =
+    400
+
+
+{-| The word Tilawa is on. Tilawa reports a word from its first sound.
+-}
+type Saying
+    = -- Tilawa reached the word at this time.
+      Started Location Float
+      -- Tilawa stayed on it for dwell, so it shows. It counts as recited only
+      -- once the next lock covers it or the take ends: Tilawa sometimes locks
+      -- on a word briefly before noticing the reciter skipped past it.
+    | Ripe Location
+
+
+sayingAt : Saying -> Location
+sayingAt saying =
+    case saying of
+        Started at _ ->
+            at
+
+        Ripe at ->
+            at
+
+
 {-| What the reciter has said of the selection, and what the page may show of it.
 -}
 type alias Progress =
     { -- Words said and moved past.
       recited : Set Key
-
-    -- The word being said. Tilawa reports a word from its first sound, so it
-    -- shows only once the next word starts or the take ends.
-    , saying : Maybe Location
+    , saying : Maybe Saying
 
     -- Open wrong- and extra-word suspicions. Their words wait for Tilawa's verdict.
     , suspected : Dict String Location
@@ -303,7 +331,7 @@ reciter goes back or stops, so nothing flashes up and hides again.
 -}
 shown : Selection -> Progress -> Location -> Bool
 shown sel p at =
-    Set.member (key at) p.recited
+    said p at
         && not (List.member at (Dict.values p.suspected))
         && (p.phase
                 == Settled
@@ -317,6 +345,11 @@ shown sel p at =
            )
 
 
+said : Progress -> Location -> Bool
+said p at =
+    Set.member (key at) p.recited || p.saying == Just (Ripe at)
+
+
 {-| The first recited word after a skip, if any. A skip is a run of two or more
 unsaid words, or one Tilawa reported. Tilawa takes a few words to report
 one, and a single missed word is outlined instead of holding the page.
@@ -324,8 +357,8 @@ one, and a single missed word is outlined instead of holding the page.
 frontier : Selection -> Progress -> Maybe Location
 frontier sel p =
     let
-        said at =
-            Set.member (key at) p.recited || Set.member (key at) p.hints
+        reached at =
+            said p at || Set.member (key at) p.hints
 
         -- The unsaid run since the last said word: its length, and whether Tilawa
         -- flagged it. Nothing until the first said word, where the reciter began.
@@ -335,7 +368,7 @@ frontier sel p =
                     Nothing
 
                 ( _, at ) :: rest ->
-                    case ( said at, run ) of
+                    case ( reached at, run ) of
                         ( True, Just ( n, flagged ) ) ->
                             if n >= 2 || flagged then
                                 Just at
@@ -453,7 +486,7 @@ remaining sel p =
         |> List.filter
             (\( _, at ) ->
                 not (Set.member (key at) p.hints)
-                    && ((not (Set.member (key at) p.recited) && not (mistaken p at))
+                    && ((not (said p at) && not (mistaken p at))
                             || (Maybe.map Tilawa.slip (mark p at) == Just Missing)
                        )
             )
@@ -501,15 +534,45 @@ takeWhile keep list =
 {-| A relocation skips words: only the locked run itself counts as recited,
 and the word it ends in is still being said.
 -}
-follow : Selection -> Tilawa.Candidate -> Progress -> Progress
-follow sel hit p =
+follow : Selection -> Float -> Tilawa.Candidate -> Progress -> Progress
+follow sel now hit p =
     let
         run =
             sel.words
                 |> List.map (Tuple.second >> key)
                 |> List.filter (\k -> k >= key hit.spanStart && k < key hit.word && k >= key sel.recall)
     in
-    { p | recited = Set.union p.recited (Set.fromList run), saying = Just hit.word }
+    { p
+        | recited = Set.union p.recited (Set.fromList run)
+        , saying =
+            case p.saying of
+                Just saying ->
+                    if sayingAt saying == hit.word then
+                        Just saying
+
+                    else
+                        Just (Started hit.word now)
+
+                Nothing ->
+                    Just (Started hit.word now)
+    }
+
+
+ripen : Float -> Progress -> Progress
+ripen now p =
+    case p.saying of
+        Just (Started at since) ->
+            if now - since >= dwell then
+                { p | saying = Just (Ripe at) }
+
+            else
+                p
+
+        Just (Ripe _) ->
+            p
+
+        Nothing ->
+            p
 
 
 settle : Progress -> Progress
@@ -517,8 +580,8 @@ settle p =
     { p
         | recited =
             case p.saying of
-                Just at ->
-                    Set.insert (key at) p.recited
+                Just saying ->
+                    Set.insert (key (sayingAt saying)) p.recited
 
                 Nothing ->
                     p.recited
@@ -612,7 +675,8 @@ receive sel now event ( take, p ) =
             ( Listening now Waiting Starting, p )
 
         ( Listening start tracking meter, Tilawa.Level rms ) ->
-            ( Listening start tracking (sample rms now meter), p )
+            -- Microphone levels arrive steadily, so they time the dwell.
+            ( Listening start tracking (sample rms now meter), ripen now p )
 
         ( _, Tilawa.Level _ ) ->
             ( take, p )
@@ -638,15 +702,15 @@ receive sel now event ( take, p ) =
         ( Listening started _ meter, Tilawa.Position position ) ->
             let
                 ( place, followed ) =
-                    locate sel position p
+                    locate sel now position p
 
                 delay =
                     max 0 (now - started - position.audioMs)
             in
-            ( Listening started (Update place delay) meter, withdraw position.withdrawn followed )
+            ( Listening started (Update place delay) meter, withdraw position.withdrawn followed |> ripen now )
 
         ( Finishing _, Tilawa.Position position ) ->
-            ( take, withdraw position.withdrawn (Tuple.second (locate sel position p)) )
+            ( take, withdraw position.withdrawn (Tuple.second (locate sel now position p)) |> ripen now )
 
         ( Listening _ _ _, Tilawa.Checker verdict ) ->
             ( take, check sel verdict p )
@@ -674,12 +738,12 @@ receive sel now event ( take, p ) =
             ( Failed, p )
 
 
-locate : Selection -> { a | state : Lock, observed : List Tilawa.Candidate } -> Progress -> ( Place, Progress )
-locate sel { state, observed } p =
+locate : Selection -> Float -> { a | state : Lock, observed : List Tilawa.Candidate } -> Progress -> ( Place, Progress )
+locate sel now { state, observed } p =
     case ( state, observed ) of
         ( Locked, hit :: _ ) ->
             if inSelection sel hit.word then
-                ( Following, follow sel hit p )
+                ( Following, follow sel now hit p )
 
             else
                 ( Elsewhere hit.word, p )
@@ -701,11 +765,11 @@ withdraw withdrawn p =
         , saying =
             p.saying
                 |> Maybe.andThen
-                    (\at ->
-                        if List.member at withdrawn then
+                    (\saying ->
+                        if List.member (sayingAt saying) withdrawn then
                             Nothing
 
                         else
-                            Just at
+                            Just saying
                     )
     }

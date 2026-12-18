@@ -469,6 +469,36 @@ suite =
                     , \_ -> Expect.equal ( True, False ) ( Practice.missing omitted (at 2), Practice.missing omitted (at 3) )
                     ]
                     ()
+        , test "a word shows after a short dwell even through a pause" <|
+            \_ ->
+                let
+                    at_ ms event p =
+                        Tuple.second (Practice.receive selection ms event ( listening, p ))
+
+                    started =
+                        Practice.emptyProgress
+                            |> at_ 0 (locked (at 1) (at 2))
+                            -- Reporting the same word again keeps when it started.
+                            |> at_ 300 (locked (at 1) (at 2))
+                            |> at_ 399 (Tilawa.Level 0)
+
+                    dwelled =
+                        at_ 400 (Tilawa.Level 0) started
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [ at 1 ] (shown selection started)
+                    , \_ -> Expect.equal [ at 1, at 2 ] (shown selection dwelled)
+
+                    -- It stays once the next lock covers it.
+                    , \_ -> Expect.equal [ at 1, at 2 ] (shown selection (at_ 450 (locked (at 2) (at 3)) dwelled))
+
+                    -- Tilawa may lock on a word before noticing the reciter skipped past it.
+                    , \_ -> Expect.equal [ at 1 ] (shown selection (at_ 450 (locked (at 4) (at 5)) dwelled))
+
+                    -- A withdrawn word hides again.
+                    , \_ -> Expect.equal [ at 1 ] (shown selection (at_ 500 (position "lost" [ at 2 ]) dwelled))
+                    ]
+                    ()
         ]
 
 
