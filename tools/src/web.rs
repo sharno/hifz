@@ -79,6 +79,8 @@ pub fn build() -> Result<()> {
         fs::remove_dir_all(site)?;
     }
     super::prepare_assets(Some(site))?;
+    // Generated indexes and the Elm bundle that the TypeScript imports.
+    fs::create_dir_all("build/web")?;
     copy_files(Path::new("src/main/assets/notices"), &site.join("notices"))?;
     fs::copy("macos/HifzMark.svg", site.join("HifzMark.svg"))?;
     fs::copy(
@@ -103,7 +105,9 @@ pub fn build() -> Result<()> {
         });
     write_index("offline", offline)?;
 
-    let status = Command::new("node_modules/.bin/elm")
+    // A relative program path resolves against the parent directory on Linux but
+    // against current_dir on macOS, so pass an absolute one.
+    let status = Command::new(fs::canonicalize("web/node_modules/.bin/elm")?)
         .args([
             "make",
             "src/Main.elm",
