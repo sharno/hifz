@@ -420,7 +420,8 @@ fn reader_fits_the_full_page_between_safe_edges_and_controls() -> Result<()> {
         ((390., 844.), [47., 0., 34., 0.], 372.),
         ((320., 569.), [24., 0., 24., 0.], 224.),
         ((844., 390.), [0., 47., 21., 47.], 219.),
-        ((1180., 820.), [24., 0., 20., 0.], 471.),
+        // Tablets get the full page by default, with its wider margins.
+        ((1180., 820.), [24., 0., 20., 0.], 395.),
     ] {
         let [top, right, bottom, left] = insets;
         let state = Reader::new(Box::new(TestHost), Page(22), Verse::first(Surah(2)))?;
@@ -625,5 +626,54 @@ fn stopping_repaints_the_last_word_and_the_review() -> Result<()> {
     assert_eq!(rt.state.take, Take::Review);
     assert!(rt.state.progress.shown(&rt.state.page.selection, saying));
     assert!(rt.state.page.painted(&rt.state.progress, rt.state.display));
+    Ok(())
+}
+
+#[test]
+fn tablets_get_the_full_page_and_phones_can_choose_it_in_settings() -> Result<()> {
+    let header = ["running-surah", "running-juz", "page-number"];
+    // A tablet shows the running header, page number and the quarter's badge.
+    let state = Reader::new(Box::new(TestHost), Page(5), Verse::first(Surah(2)))?;
+    let mut rt = Runtime::new(state, view, (1180., 820.), Env::new(false, 2.));
+    rt.frame(0.);
+    tap(&mut rt, "resume", 0.05)?;
+    assert!(header.iter().all(|key| rt.find(key).is_some()));
+    let elements = rt.elements();
+    let rect = |key: &str| {
+        elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .map(|el| el.rect)
+            .context("missing page element")
+    };
+    let [badge_x, badge_y, _, badge_h] = rect("badge-2")?;
+    let [line_x, line_y, line_w, line_h] = rect("line-3")?;
+    // Page 5 is odd, so its badge hangs in the right margin, at ayah 2:26.
+    assert_eq!(
+        rt.state.page.line_of(Verse {
+            surah: Surah(2),
+            ayah: 26
+        }),
+        Some(3)
+    );
+    assert!(badge_x > line_x + line_w);
+    assert!((badge_y + badge_h / 2. - (line_y + line_h / 2.)).abs() < 1.);
+    // A phone keeps the text large with the compact frame, until full is chosen.
+    let state = Reader::new(Box::new(TestHost), Page(5), Verse::first(Surah(2)))?;
+    let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
+    rt.frame(0.);
+    tap(&mut rt, "resume", 0.05)?;
+    assert!(rt.find("sheet").is_some());
+    assert!(header.iter().all(|key| rt.find(key).is_none()));
+    assert!(rt.back_gesture(BackGestureEvent::Committed));
+    rt.frame(0.1);
+    tap(&mut rt, "settings", 0.05)?;
+    assert!(rt.find("full").is_some() && rt.find("compact").is_some());
+    // Pressing the button would also save the choice on this machine.
+    rt.update(|s, _| s.page_style = Some(PageStyle::Full));
+    assert!(rt.back_gesture(BackGestureEvent::Committed));
+    rt.frame(0.1);
+    tap(&mut rt, "resume", 0.05)?;
+    assert!(header.iter().all(|key| rt.find(key).is_some()));
     Ok(())
 }

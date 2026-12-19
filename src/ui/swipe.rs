@@ -38,7 +38,14 @@ impl Reader {
             let previous = std::mem::replace(&mut self.page, *next);
             self.swipe = Swipe::Turning(Box::new(previous));
         } else {
-            self.page = Sheet::load(self.host.as_ref(), &self.glyphs, page, verse, self.display)?;
+            self.page = Sheet::load(
+                self.host.as_ref(),
+                &self.glyphs,
+                &self.decor,
+                page,
+                verse,
+                self.display,
+            )?;
         }
         Ok(())
     }
@@ -81,7 +88,14 @@ impl Reader {
     }
 
     fn preview(&self, page: Page, dx: f32) -> Swipe {
-        match Sheet::load(self.host.as_ref(), &self.glyphs, page, None, self.display) {
+        match Sheet::load(
+            self.host.as_ref(),
+            &self.glyphs,
+            &self.decor,
+            page,
+            None,
+            self.display,
+        ) {
             Ok(next) => Swipe::Dragging {
                 dx,
                 next: Box::new(next),
@@ -92,7 +106,8 @@ impl Reader {
 }
 
 impl Swipe {
-    pub(super) fn track(&self, current: &Sheet, width: f32, height: f32) -> El {
+    pub(super) fn track(&self, s: &Reader, width: f32, height: f32, style: PageStyle) -> El {
+        let current = &s.page;
         // One translated strip keeps the two page edges together even on slow frames.
         // The stationary parent owns gestures so offsets never feed back into hit tests.
         let panel = |page: &Sheet, x| {
@@ -100,7 +115,7 @@ impl Swipe {
                 .absolute(x, 0.)
                 .size(width, height)
                 .center()
-                .child(sheet_frame(page, width, height))
+                .child(sheet(s, page, style, width, height))
         };
         let direction = |other: &Sheet| {
             if other.number.0 > current.number.0 {

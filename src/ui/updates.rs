@@ -176,7 +176,7 @@ impl Reader {
         };
     }
 
-    pub(super) fn settings(&self, lang: Language, height: f32) -> El {
+    pub(super) fn settings(&self, lang: Language, height: f32, style: PageStyle) -> El {
         let delivery = self.delivery();
         let (en, ar) = match (&self.updates.status, delivery) {
             (Status::Idle, _) => ("Tap to check GitHub", "اضغط للتحقّق من GitHub"),
@@ -262,45 +262,47 @@ impl Reader {
             .disabled(self.updates.status == Status::Checking)
             .on_press(|s: &mut Reader| s.updates.request()),
         };
-        let languages = [Language::English, Language::Arabic].into_iter().fold(
-            row().dir(rune::Direction::Ltr).w_full().gap(6.),
-            |row, choice| {
-                let selected = choice == lang;
-                let title = choice.pick("English", "العربية");
-                row.child(
-                    el().key(choice.code())
-                        .lang(choice.code())
-                        .role("button")
-                        .label(title)
-                        .grow(1.)
-                        .h(48.)
-                        .radius(16.)
-                        .center()
-                        .fill(Color::srgb(if selected { PINE } else { 0xe5ede6 }))
-                        .child(label(
-                            title,
-                            16.,
-                            600.,
-                            if selected { 0xffffff } else { PINE },
-                        ))
-                        .on_press(move |s: &mut Reader| {
-                            s.language = Some(choice);
-                            if let Err(error) = choice.save() {
-                                eprintln!("Could not save language: {error}");
-                            }
-                        }),
-                )
-            },
+        // Each language names itself, in its own script.
+        let languages = choices([Language::English, Language::Arabic].map(|choice| Choice {
+            key: choice.code(),
+            lang: choice.code(),
+            title: choice.pick("English", "العربية"),
+            selected: choice == lang,
+            pick: Box::new(move |s: &mut Reader| {
+                s.language = Some(choice);
+                if let Err(error) = choice.save() {
+                    eprintln!("Could not save language: {error}");
+                }
+            }),
+        }));
+        let styles = choices(
+            [
+                (PageStyle::Full, lang.pick("Full page", "صفحة كاملة")),
+                (PageStyle::Compact, lang.pick("Compact page", "صفحة مختصرة")),
+            ]
+            .map(|(choice, title)| Choice {
+                key: choice.code(),
+                lang: lang.code(),
+                title,
+                selected: choice == style,
+                pick: Box::new(move |s: &mut Reader| {
+                    s.page_style = Some(choice);
+                    if let Err(error) = choice.save() {
+                        eprintln!("Could not save page style: {error}");
+                    }
+                }),
+            }),
         );
         col()
             .w_full()
             .h_full()
             .center()
-            .gap(((height - 225.) / 5.).clamp(2., 18.))
+            .gap(((height - 273.) / 6.).clamp(2., 18.))
             // Takes the free space so every control sits within thumb reach.
             .child(el().grow(1.))
             .child(label(lang.pick("Settings", "الإعدادات"), 20., 600., PINE))
             .child(languages)
+            .child(styles)
             .child(label(
                 format!("{}  {CURRENT}", lang.pick("Hifz", "حفظ")),
                 16.,
@@ -315,6 +317,37 @@ impl Reader {
                     .fill(Color::srgb(0xe5ede6)),
             )
     }
+}
+
+struct Choice {
+    key: &'static str,
+    lang: &'static str,
+    title: &'static str,
+    selected: bool,
+    pick: Box<dyn Fn(&mut Reader)>,
+}
+
+/// A row of buttons for one setting, the chosen one filled.
+fn choices<const N: usize>(options: [Choice; N]) -> El {
+    options.into_iter().fold(
+        row().dir(rune::Direction::Ltr).w_full().gap(6.),
+        |row, choice| {
+            let ink = if choice.selected { 0xffffff } else { PINE };
+            row.child(
+                el().key(choice.key)
+                    .lang(choice.lang)
+                    .role("button")
+                    .label(choice.title)
+                    .grow(1.)
+                    .h(48.)
+                    .radius(16.)
+                    .center()
+                    .fill(Color::srgb(if choice.selected { PINE } else { 0xe5ede6 }))
+                    .child(label(choice.title, 16., 600., ink))
+                    .on_press(choice.pick),
+            )
+        },
+    )
 }
 
 fn action(key: &'static str, title: String) -> El {

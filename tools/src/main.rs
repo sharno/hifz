@@ -1,3 +1,4 @@
+mod ornaments;
 mod release;
 mod replay;
 mod web;
@@ -280,6 +281,8 @@ fn prepare_assets(site: Option<&Path>) -> Result<()> {
             fs::copy(source, file)?;
         }
     }
+    // Drawn by `xtask ornaments` and kept in the repository.
+    fs::copy("book/ornaments.json", output.join("ornaments.json"))?;
     fs::write(output.join("titles.ttf"), read("fonts/Surahs.ttf")?)?;
     fs::write(output.join("basmala.ttf"), read("fonts/QPC2/QPC2BSML.ttf")?)?;
     let reference: Reference = serde_json::from_reader(fs::File::open(
@@ -438,6 +441,7 @@ fn main() -> Result<()> {
         Some("host") => host(),
         Some("assets") => assets(),
         Some("fonts") => fonts(),
+        Some("ornaments") => ornaments::write(),
         Some("web") => web::build(),
         Some("replay") => replay::stage(),
         Some("release-key") => release::key(),

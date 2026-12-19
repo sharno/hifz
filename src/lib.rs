@@ -97,15 +97,30 @@ mod tests {
         let chapters: Vec<book::Chapter> = serde_json::from_slice(&Local.read("chapters.json")?)?;
         assert_eq!(chapters.len(), 114);
         let glyphs = book::glyphs::Glyphs::open(&Local.read("glyphs/shared.bin")?)?;
+        let decor = page::Decor::open(&Local)?;
         let mut count = 0;
         for n in 1..=604 {
-            let page = page::Sheet::load(&Local, &glyphs, Page(n), None, practice::Display::Read)
-                .with_context(|| format!("page {n}"))?;
+            let page = page::Sheet::load(
+                &Local,
+                &glyphs,
+                &decor,
+                Page(n),
+                None,
+                practice::Display::Read,
+            )
+            .with_context(|| format!("page {n}"))?;
             count += page.rows.iter().map(page::Row::word_count).sum::<usize>();
+            // The ornament frames are drawn for exactly these line counts.
+            assert_eq!(
+                page.rows.len(),
+                if page.opening() { 8 } else { 15 },
+                "page {n}"
+            );
             for chapter in chapters.iter().filter(|c| c.page.0 == n) {
                 let sheet = page::Sheet::load(
                     &Local,
                     &glyphs,
+                    &decor,
                     Page(n),
                     Some(Verse::first(chapter.number)),
                     practice::Display::Recall,

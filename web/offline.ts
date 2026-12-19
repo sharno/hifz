@@ -1,6 +1,7 @@
 import { cacheName, key, offline, type Asset } from "./cache";
 import { transfer } from "./progress";
 import { language, local, languageControl, type Translation } from "./language";
+import { pageStyleControl } from "./page-style";
 import { standalone, type Installer } from "./install";
 
 // In a restricted webview even reading navigator.serviceWorker can throw.
@@ -53,6 +54,7 @@ type Update = keyof typeof statuses;
 export type Host = Readonly<{
   updateReady(ready: boolean): void;
   languageChanged(code: string): void;
+  pageStyleChanged(code: string): void;
 }>;
 
 function updateControls(host: Host, unavailable: () => void, refresh: () => void) {
@@ -249,14 +251,17 @@ export function offlineControls(host: Host, installer: Installer) {
     updates.render();
     display(state);
   }
+  const pageStyles = pageStyleControl(element("page-full", HTMLButtonElement), element("page-compact", HTMLButtonElement), host.pageStyleChanged);
   languageControl(element("language", HTMLButtonElement), () => {
     host.languageChanged(language());
+    pageStyles.render();
     render();
   });
   return (error?: Translation) => {
     message = error;
     reason.hidden = !error;
     render();
+    pageStyles.render();
     dialog.showModal();
     void refresh();
   };

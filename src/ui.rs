@@ -7,6 +7,9 @@ mod status;
 mod tests;
 pub(crate) use language::Language;
 mod picker;
+mod prefs;
+mod sheet;
+use sheet::{line_size, page_ratio, sheet};
 mod swipe;
 use swipe::Swipe;
 mod updates;
@@ -42,7 +45,10 @@ pub struct Reader {
     host: Box<dyn Host>,
     /// The shared part of the glyph archive, read once.
     glyphs: Glyphs,
+    decor: Decor,
     pub(crate) language: Option<Language>,
+    /// `None` follows the window: full pages on tablets, compact on phones.
+    page_style: Option<PageStyle>,
     chapters: Vec<Chapter>,
     sections: Vec<Section>,
     tab: Tab,
@@ -60,7 +66,7 @@ impl Reader {
     #[cfg(test)]
     fn new(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<Self> {
         let app = App::new(AppSpec::without_init("Hifz", (390., 844.), view));
-        Self::load(host, page, verse, &app, None)
+        Self::load(host, page, verse, &app, None, None)
     }
 
     fn load(
@@ -69,13 +75,24 @@ impl Reader {
         verse: Verse,
         _app: &App<Self>,
         language: Option<Language>,
+        page_style: Option<PageStyle>,
     ) -> Result<Self> {
         let chapters = serde_json::from_slice(&host.read("chapters.json")?)?;
         let glyphs = Glyphs::open(&host.read("glyphs/shared.bin")?)?;
-        let page = Sheet::load(host.as_ref(), &glyphs, page, Some(verse), Display::Read)?;
+        let decor = Decor::open(host.as_ref())?;
+        let page = Sheet::load(
+            host.as_ref(),
+            &glyphs,
+            &decor,
+            page,
+            Some(verse),
+            Display::Read,
+        )?;
         Ok(Self {
             chapters,
             language,
+            page_style,
+            decor,
             page,
             swipe: Swipe::Idle,
             screen: Screen::Picker,
@@ -291,9 +308,15 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
     let mut spec = AppSpec::without_init("Hifz · حفظ", (560., 780.), view);
     spec.on_key = Some(shortcut);
     let app = App::new(spec);
-    let language = Language::saved();
-    let mut state =
-        Reader::load(host, page, verse, &app, language).context("opening the Mushaf")?;
+    let mut state = Reader::load(
+        host,
+        page,
+        verse,
+        &app,
+        Language::saved(),
+        PageStyle::saved(),
+    )
+    .context("opening the Mushaf")?;
     state.check_for_updates();
     Ok(app.with_state(state))
 }

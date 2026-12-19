@@ -183,8 +183,10 @@ function contours(d: Decoder, m: Models, grid: Grid): Stored[][] {
 }
 
 type Token = Readonly<{ advance: number; grid: Grid; contours: readonly (readonly Stored[])[] }>;
-/** A text row's tokens: each one's advance in font units and its SVG path, y up. */
-export type Traced = Readonly<{ em: number; rows: readonly (readonly Readonly<{ advance: number; path: string }>[])[] }>;
+/** Ink bounds in font units, y up, over the outline's points and controls. */
+export type Bounds = Readonly<{ left: number; right: number; top: number; bottom: number }>;
+/** A text row's tokens: each one's advance in font units, its SVG path, y up, and its bounds. */
+export type Traced = Readonly<{ em: number; rows: readonly (readonly Readonly<{ advance: number; path: string; bounds: Bounds }>[])[] }>;
 
 export class Glyphs {
   private constructor(private readonly start: Models, private readonly library: readonly Entry[], private readonly step: number) {}
@@ -223,7 +225,7 @@ export class Glyphs {
     const counts = Array.from({length: m.rows.read(d)}, () => m.tokens.read(d));
     const rows = counts.map(n => Array.from({length: n}, () => this.token(d, m)));
     const scale = pageScale(number, rows, em);
-    return {em, rows: rows.map(row => row.map(t => ({advance: t.advance, path: svgPath(t, scale)})))};
+    return {em, rows: rows.map(row => row.map(t => ({advance: t.advance, path: svgPath(t, scale), bounds: bounds(t, scale)})))};
   }
 
   private token(d: Decoder, m: Models): Token {
@@ -260,8 +262,21 @@ function pageScale(number: number, rows: readonly (readonly Token[])[], em: numb
   return Math.min(Math.fround(1120 / widest), Math.fround(Math.fround(step * Math.fround(0.76)) / em));
 }
 
+/** Font units per stored step for the token's grid. */
+function unit(t: Token, scale: number) {
+  return t.grid === "coarse" ? Math.fround(0.25 / scale) : t.grid === "fine" ? Math.fround(0.0625 / scale) : 1;
+}
+
+function bounds(t: Token, scale: number): Bounds {
+  const u = unit(t, scale);
+  const points = t.contours.flat();
+  const xs = points.map(p => Math.round(p.x * u));
+  const ys = points.map(p => Math.round(p.y * u));
+  return {left: Math.min(...xs), right: Math.max(...xs), top: Math.max(...ys), bottom: Math.min(...ys)};
+}
+
 function svgPath(t: Token, scale: number): string {
-  const u = t.grid === "coarse" ? Math.fround(0.25 / scale) : t.grid === "fine" ? Math.fround(0.0625 / scale) : 1;
+  const u = unit(t, scale);
   // Whole font units are a few hundredths of a display pixel.
   const n = (v: number) => Math.round(v * u).toString();
   const pt = (p: Readonly<{ x: number; y: number }>) => `${n(p.x)} ${n(p.y)}`;

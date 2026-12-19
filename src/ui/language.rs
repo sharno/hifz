@@ -43,16 +43,10 @@ impl Language {
     }
 
     pub(super) fn saved() -> Option<Self> {
-        let dirs = rune::dirs::AppDirs::new("com.sharno.hifz")?;
-        Self::parse(&std::fs::read_to_string(dirs.config().join("language")).ok()?)
+        Self::parse(&super::prefs::load("language")?)
     }
 
     pub(super) fn save(self) -> anyhow::Result<()> {
-        use anyhow::Context;
-        let dirs =
-            rune::dirs::AppDirs::new("com.sharno.hifz").context("Missing config directory")?;
-        std::fs::create_dir_all(dirs.config())?;
-        std::fs::write(dirs.config().join("language"), self.code())?;
-        Ok(())
+        super::prefs::save("language", self.code())
     }
 }

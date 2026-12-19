@@ -11,8 +11,12 @@ use rune::Pixels;
 use tiny_skia::{Path, PathBuilder};
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
+mod decor;
 mod paint;
+use decor::Cartouche;
+pub use decor::{Decor, PageStyle};
 use paint::{Geometry, Look, styles};
+use std::sync::Arc;
 
 pub const PAPER: u32 = 0xfaf8f1;
 pub const INK: u32 = 0x192d29;
@@ -20,6 +24,12 @@ pub const PINE: u32 = 0x10594d;
 pub const MUTED: u32 = 0x5e716b;
 pub const GOLD: u32 = 0xae813b;
 pub const RED: u32 = 0xae382b;
+/// The Madinah Mushaf's ayah marker colors.
+const PINK: u32 = 0xd966a8;
+const MARKER: u32 = 0x33492d;
+const MARKER_DISC: u32 = 0xe3e8db;
+/// The printed page's paper, whiter than the app around it.
+const SHEET: u32 = 0xfdfdfb;
 pub const WIDTH: u32 = 1200;
 // Harakat and waqf signs can cross the line box. Give them transparent space
 // above and below the baseline without changing the printed line spacing.
@@ -108,7 +118,8 @@ struct Run {
     piece: Piece,
 }
 enum Content {
-    Heading(Surah, Shape),
+    /// The surah's calligraphic name, drawn on its cartouche.
+    Heading(Surah, Shape, Arc<Cartouche>),
     Basmala(Shape),
     Text(Vec<Run>),
 }
@@ -119,6 +130,7 @@ impl Content {
         line: Line,
         traced: &mut impl Iterator<Item = Vec<(u32, Vec<Contour>)>>,
         host: &dyn Host,
+        decor: &Decor,
     ) -> Result<Self> {
         Ok(match line {
             Line::Heading(s) => {
@@ -126,7 +138,7 @@ impl Content {
                 // In this pinned Surahs font the 001..114 ligatures occupy IDs 3..116.
                 let title =
                     Shape::build(&Face::parse(&bytes, 0)?, [Ok(GlyphId(u16::from(s.0) + 2))])?;
-                Self::Heading(s, title)
+                Self::Heading(s, title, decor.cartouche.clone())
             }
             Line::Basmala(glyphs) => Self::Basmala(Shape::read(
                 &Face::parse(&host.read("basmala.ttf")?, 0)?,
@@ -183,7 +195,7 @@ impl Row {
     }
     pub fn target(&self) -> Option<(Surah, bool)> {
         match &self.content {
-            Content::Heading(s, _) => Some((*s, true)),
+            Content::Heading(s, ..) => Some((*s, true)),
             Content::Basmala(_) => None,
             Content::Text(runs) => runs.iter().find_map(|r| match r.piece {
                 Piece::Word(at, _) => Some((at.surah, false)),
@@ -239,9 +251,25 @@ impl Sheet {
     pub fn step(&self) -> f32 {
         self.geometry.step as f32
     }
+    /// Pages 1 and 2, laid out in eight taller lines.
+    pub fn opening(&self) -> bool {
+        self.geometry.opening
+    }
+    pub fn first_word(&self) -> Option<Location> {
+        words(self.rows.iter().map(|row| &row.content))
+            .next()
+            .map(|(_, at)| at)
+    }
+    /// The line where `verse` starts, when it starts on this page.
+    pub fn line_of(&self, verse: book::Verse) -> Option<usize> {
+        words(self.rows.iter().map(|row| &row.content))
+            .find(|(_, at)| at.surah == verse.surah && at.ayah == verse.ayah)
+            .map(|(line, _)| line)
+    }
     pub fn load(
         host: &dyn Host,
         glyphs: &Glyphs,
+        decor: &Decor,
         number: Page,
         preferred: Option<book::Verse>,
         display: Display,
@@ -253,7 +281,7 @@ impl Sheet {
         let mut rows = traced.outlines(number.0).into_iter();
         let content = lines
             .into_iter()
-            .map(|line| Content::load(line, &mut rows, host))
+            .map(|line| Content::load(line, &mut rows, host, decor))
             .collect::<Result<Vec<_>>>()?;
         ensure!(rows.next().is_none(), "extra glyph rows");
         let words: Vec<_> = words(content.iter()).collect();
@@ -352,7 +380,8 @@ fn compare_glyphs() -> Result<()> {
     std::fs::create_dir_all(&out)?;
     for n in std::env::var("PAGES")?.split_whitespace() {
         let n: u16 = n.parse()?;
-        let sheet = Sheet::load(&Local, &glyphs, Page(n), None, Display::Read)?;
+        let decor = Decor::open(&Local)?;
+        let sheet = Sheet::load(&Local, &glyphs, &decor, Page(n), None, Display::Read)?;
         let font = rune_text::decode_woff2(&std::fs::read(format!(
             "build/generated/fonts/pages/{n}.woff2"
         ))?)

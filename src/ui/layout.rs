@@ -18,51 +18,13 @@ pub(super) fn button(key: &str, title: &str, action: impl Fn(&mut Reader) + 'sta
         .on_press(action)
 }
 
-pub(super) const FRAME: f32 = 2.;
 pub(super) const CONTROL_HEIGHT: f32 = 48.;
 pub(super) const TOOLBAR_HEIGHT: f32 = 3. * CONTROL_HEIGHT;
 pub(super) const SIDE_GAP: f32 = 12.;
 pub(super) const SIDE_CONTROLS: f32 = 272.;
-// Reserve room for the shorter eight-line opening pages too, so swiping
-// between pages 2 and 3 never changes the layout during the animation.
-pub(super) const PAGE_WIDTH_RATIO: f32 = 0.80;
 
-pub(super) fn sheet_size(page: &Sheet, width: f32, height: f32) -> (f32, f32) {
-    // The line images already include side bearings and space for vowel marks.
-    // Fit their full extent uniformly so the hit map and the ink stay aligned.
-    let full_height = page.rows.len() as f32 * page.step() + 2. * BLEED as f32;
-    let scale = ((width - 2. * FRAME).max(1.) / WIDTH as f32)
-        .min((height - 2. * FRAME).max(1.) / full_height);
-    (scale * WIDTH as f32, scale * page.step())
-}
-
-pub(super) fn sheet_frame(page: &Sheet, width: f32, height: f32) -> El {
-    let (w, h) = sheet_size(page, width, height);
-    let bleed = w * BLEED as f32 / WIDTH as f32;
-    // Keep the physical line coordinates aligned with the right-to-left hit map.
-    let body = page.rows.iter().enumerate().fold(
-        col().dir(rune::Direction::Ltr).lang("ar").w(w),
-        |body, (index, line)| {
-            body.child(
-                el().key(format!("line-{index}"))
-                    .size(w, h)
-                    .role("img")
-                    .label(line.label.clone())
-                    .child(
-                        el().absolute(0., -bleed)
-                            .size(w, h + 2. * bleed)
-                            .pixels_fit(&line.pixels, SurfaceFit::Fill),
-                    ),
-            )
-        },
-    );
-    el().padding(FRAME)
-        .border(1., Color::srgb(PINE))
-        .child(el().py(bleed).border(0.7, Color::srgb(GOLD)).child(body))
-}
-
-pub(super) fn paper(s: &Reader, width: f32, height: f32) -> El {
-    let (w, h) = sheet_size(&s.page, width, height);
+pub(super) fn paper(s: &Reader, width: f32, height: f32, style: PageStyle) -> El {
+    let (w, h) = line_size(s, &s.page, style, width, height);
     let body_height = h * s.page.rows.len() as f32;
     let line_at = move |y: f32, height: f32| {
         let offset = y - (height - body_height) * 0.5;
@@ -75,7 +37,7 @@ pub(super) fn paper(s: &Reader, width: f32, height: f32) -> El {
         .h(height)
         .dir(rune::Direction::Ltr)
         .clip_x()
-        .child(s.swipe.track(&s.page, width, height))
+        .child(s.swipe.track(s, width, height, style))
         .long_press_delay(std::time::Duration::from_millis(500))
         .on_long_press(move |s: &mut Reader, point, _| {
             let x = point.x - (point.w - w) * 0.5;
@@ -108,7 +70,7 @@ pub(super) fn paper(s: &Reader, width: f32, height: f32) -> El {
             }
         })
 }
-pub(super) fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El {
+pub(super) fn reader(s: &Reader, width: f32, height: f32, lang: Language, style: PageStyle) -> El {
     let selection = &s.page.selection;
     let chapter = s
         .chapter(selection.surah)
@@ -209,8 +171,9 @@ pub(super) fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El 
         .child(actions);
     let above = (height - TOOLBAR_HEIGHT).max(1.);
     let beside = width - SIDE_CONTROLS - SIDE_GAP;
-    if width > height && width >= 460. && beside >= above * PAGE_WIDTH_RATIO {
-        let page_width = (height * PAGE_WIDTH_RATIO).min(beside);
+    let ratio = page_ratio(s, style);
+    if width > height && width >= 460. && beside >= above * ratio {
+        let page_width = (height * ratio).min(beside);
         return row()
             .dir(rune::Direction::Ltr)
             .w_full()
@@ -218,7 +181,7 @@ pub(super) fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El 
             .gap(SIDE_GAP)
             .child(
                 el().size(page_width, height)
-                    .child(paper(s, page_width, height)),
+                    .child(paper(s, page_width, height, style)),
             )
             .child(
                 col()
@@ -231,7 +194,7 @@ pub(super) fn reader(s: &Reader, width: f32, height: f32, lang: Language) -> El 
     col()
         .w_full()
         .h_full()
-        .child(paper(s, width, above))
+        .child(paper(s, width, above, style))
         .child(toolbar.w_full().px(10.))
 }
 
@@ -243,20 +206,21 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
     let top = top + if reading { 2. } else { 6. };
     let height = (h - top - bottom).max(1.);
     let available = w - left - right;
+    let style = PageStyle::resolve(s.page_style, (w, h));
     let width = if reading {
         // Large landscape windows can keep a full-height page next to the toolbar.
-        (available - 4.).min((height * PAGE_WIDTH_RATIO + 380.).max(720.))
+        (available - 4.).min((height * page_ratio(s, style) + 380.).max(720.))
     } else {
         (available - 24.).min(720.)
     };
     let margin = (available - width) / 2.;
     let lang = s.language.unwrap_or_else(|| Language::system(cx.locale()));
     let body = match s.screen {
-        Screen::Reader => reader(s, width, height, lang).key("reader-screen"),
+        Screen::Reader => reader(s, width, height, lang, style).key("reader-screen"),
         Screen::Picker => {
             picker(s, width, height, cx.keyboard_inset() > 0., lang).key("menu-screen")
         }
-        Screen::Settings => s.settings(lang, height).key("settings-screen"),
+        Screen::Settings => s.settings(lang, height, style).key("settings-screen"),
     };
     // Android 13+ delivers system Back only to a screen with a handler. The
     // root has none, so Back there leaves the app as usual.

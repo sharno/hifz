@@ -5,12 +5,15 @@ module Sheet exposing
     , PageData
     , Piece(..)
     , Run
+    , Running
     , Sheet
+    , Surround(..)
     , Target(..)
     , build
     , lastWord
     , lineSurah
     , pageDataDecoder
+    , running
     , select
     , view
     , wordText
@@ -21,10 +24,11 @@ each word looks for the current take. Geometry matches the native painter:
 a 1200-unit wide page with fixed line steps.
 -}
 
-import Book exposing (Location, key)
+import Book exposing (Chapter, Location, Section, key)
 import Html exposing (Html)
 import Html.Attributes
 import Json.Decode as D exposing (Decoder)
+import Ornaments exposing (Ornaments, PageStyle(..))
 import Practice exposing (Display(..), Progress, Selection)
 import Set
 import Svg exposing (Svg)
@@ -43,7 +47,8 @@ type alias Ink =
 
 
 type Piece
-    = Marker
+    = -- An ayah marker, with its glyph's ink bounds in font units.
+      Marker Ink
     | Word Location String
 
 
@@ -91,7 +96,7 @@ runDecoder =
         (D.field "advance" D.float)
         (D.oneOf
             [ D.map2 Word (D.field "at" Book.locationDecoder) (D.field "text" D.string)
-            , D.succeed Marker
+            , D.map Marker (D.field "ink" inkDecoder)
             ]
         )
 
@@ -138,7 +143,7 @@ words data =
                                 Word at _ ->
                                     Just ( i, at )
 
-                                Marker ->
+                                Marker _ ->
                                     Nothing
                         )
             )
@@ -193,7 +198,7 @@ wordText sheet at =
                         else
                             Nothing
 
-                    Marker ->
+                    Marker _ ->
                         Nothing
             )
         |> List.head
@@ -218,7 +223,7 @@ lineSurah content =
                             Word at _ ->
                                 Just ( at.surah, False )
 
-                            Marker ->
+                            Marker _ ->
                                 Nothing
                     )
                 |> List.head
@@ -345,7 +350,7 @@ type Note
 look : Selection -> Progress -> Display -> Piece -> ( Style, Note )
 look sel progress display piece =
     case piece of
-        Marker ->
+        Marker _ ->
             ( MarkerStyle, NoNote )
 
         Word at _ ->
@@ -472,34 +477,194 @@ type Target
     | OnLine Int
 
 
-view : Progress -> Display -> Sheet -> Html msg
-view progress display sheet =
+{-| What surrounds the text: just the frame, or the full printed page.
+-}
+type Surround
+    = Bare
+    | Printed Running
+
+
+{-| A full page's juz and surah names, and the hizb badges by line.
+-}
+type alias Running =
+    { surah : String, juz : String, badges : List ( Int, List String ) }
+
+
+view : Ornaments -> Surround -> Progress -> Display -> Sheet -> Html msg
+view ornaments surround progress display sheet =
     let
         g =
             geometry sheet.data
 
-        count =
-            List.length sheet.data.lines
+        style =
+            case surround of
+                Bare ->
+                    Compact
 
-        height =
-            toFloat count * g.step + 2 * bleed
+                Printed _ ->
+                    Full
+
+        frame =
+            Ornaments.frame ornaments style g.opening
+
+        extras =
+            case surround of
+                Bare ->
+                    []
+
+                Printed r ->
+                    viewRunning ornaments g frame sheet r
     in
     Svg.svg
-        [ A.viewBox ("-4 -4 " ++ String.fromFloat (width + 8) ++ " " ++ String.fromFloat (height + 8))
+        [ A.viewBox ("0 0 " ++ f frame.width ++ " " ++ f frame.height)
         , A.preserveAspectRatio "xMidYMid meet"
         , A.class "sheet"
         , A.direction "ltr"
         , Html.Attributes.attribute "lang" "ar"
         , Html.Attributes.attribute "data-page" (String.fromInt sheet.data.number)
         ]
-        (Svg.rect
-            [ A.x "-3", A.y "-3", A.width (String.fromFloat (width + 6)), A.height (String.fromFloat (height + 6)), A.fill "none", A.stroke pine, A.strokeWidth "2" ]
-            []
-            :: Svg.rect
-                [ A.x "0", A.y "0", A.width (String.fromFloat width), A.height (String.fromFloat height), A.fill "none", A.stroke gold, A.strokeWidth "1.4" ]
-                []
-            :: List.indexedMap (viewLine sheet progress display g) sheet.data.lines
+        (Ornaments.frameParts style frame
+            ++ Svg.g [ A.transform ("translate(" ++ f frame.textX ++ " " ++ f frame.textY ++ ")") ]
+                (List.indexedMap (viewLine ornaments sheet progress display g) sheet.data.lines)
+            :: extras
         )
+
+
+viewRunning : Ornaments -> Geometry -> Ornaments.Frame -> Sheet -> Running -> List (Svg msg)
+viewRunning ornaments g frame sheet r =
+    let
+        m =
+            Ornaments.margins ornaments g.opening
+
+        label x anchor y value =
+            Svg.text_ [ A.x (f x), A.y (f y), A.textAnchor anchor, A.fontSize (f m.text), A.fill ink, A.class "running" ] [ Svg.text value ]
+
+        -- Badges go in the outer margin: right on odd pages, left on even ones.
+        column =
+            if modBy 2 sheet.data.number == 1 then
+                m.badgeRight
+
+            else
+                m.badgeLeft
+
+        unit =
+            m.badgeWidth / ornaments.badge.width
+
+        t =
+            ornaments.badgeText
+
+        badge ( index, lines ) =
+            let
+                middle =
+                    frame.textY + bleed + (toFloat index + 0.5) * g.step
+
+                top =
+                    middle - ornaments.badge.height * unit / 2
+
+                size =
+                    t.height * unit / (toFloat (List.length lines) + 0.6)
+
+                lineAt i value =
+                    Svg.text_
+                        [ A.x (f (column + (t.x + t.width / 2) * unit))
+                        , A.y (f (top + t.y * unit + (toFloat i + 0.8) * size * 1.08))
+                        , A.textAnchor "middle"
+                        , A.fontSize (f size)
+                        , A.fill ink
+                        , A.class "running badge-text"
+                        ]
+                        [ Svg.text value ]
+            in
+            Svg.g [ A.class "badge", Html.Attributes.attribute "role" "img", Html.Attributes.attribute "aria-label" (String.join " " lines) ]
+                (Svg.use [ A.xlinkHref "#hifz-badge", A.transform ("translate(" ++ f column ++ " " ++ f top ++ ") scale(" ++ f unit ++ ")") ] []
+                    :: List.indexedMap lineAt lines
+                )
+    in
+    [ label m.left "start" m.header r.surah
+    , label m.right "end" m.header r.juz
+    , label (frame.width / 2) "middle" m.footer (arabicDigits sheet.data.number)
+    ]
+        ++ List.map badge r.badges
+
+
+{-| The running header and badges for a full page, from the book's index.
+-}
+running : List Chapter -> List Section -> Sheet -> Running
+running chapters sections sheet =
+    let
+        first =
+            words sheet.data |> List.head |> Maybe.map Tuple.second
+
+        surah =
+            first
+                |> Maybe.andThen (\at -> chapters |> List.filter (\c -> c.number == at.surah) |> List.head)
+                |> Maybe.map (\c -> "سورة " ++ c.arabic)
+                |> Maybe.withDefault ""
+
+        before at s =
+            ( s.surah, s.ayah ) <= ( at.surah, at.ayah )
+
+        juz =
+            first
+                |> Maybe.andThen (\at -> sections |> List.filter (before at) |> List.reverse |> List.head)
+                |> Maybe.andThen (\s -> juzName s.juz)
+                |> Maybe.withDefault ""
+
+        lineOf s =
+            words sheet.data
+                |> List.filter (\( _, at ) -> at.surah == s.surah && at.ayah == s.ayah)
+                |> List.head
+                |> Maybe.map Tuple.first
+
+        badges =
+            sections
+                |> List.filter (\s -> s.page == sheet.data.number)
+                |> List.filterMap (\s -> Maybe.map2 (\line rub -> ( line, quarter rub )) (lineOf s) s.rub)
+    in
+    { surah = surah, juz = juz, badges = badges }
+
+
+{-| The badge's words for the quarter `rub` begins, one per line.
+-}
+quarter : Int -> List String
+quarter rub =
+    let
+        n =
+            max 0 (rub - 1)
+
+        hizb =
+            n // 4 + 1
+    in
+    case modBy 4 n of
+        0 ->
+            if modBy 2 hizb == 1 then
+                [ "الجزء", arabicDigits (hizb // 2 + 1) ]
+
+            else
+                [ "الحزب", arabicDigits hizb ]
+
+        1 ->
+            [ "ربع", "الحزب", arabicDigits hizb ]
+
+        2 ->
+            [ "نصف", "الحزب", arabicDigits hizb ]
+
+        _ ->
+            [ "ثلاثة أرباع", "الحزب", arabicDigits hizb ]
+
+
+arabicDigits : Int -> String
+arabicDigits n =
+    String.fromInt n
+        |> String.map (\c -> Char.fromCode (Char.toCode c - Char.toCode '0' + 0x0660))
+
+
+juzName : Int -> Maybe String
+juzName n =
+    [ "الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر", "الحادي عشر", "الثاني عشر", "الثالث عشر", "الرابع عشر", "الخامس عشر", "السادس عشر", "السابع عشر", "الثامن عشر", "التاسع عشر", "العشرون", "الحادي والعشرون", "الثاني والعشرون", "الثالث والعشرون", "الرابع والعشرون", "الخامس والعشرون", "السادس والعشرون", "السابع والعشرون", "الثامن والعشرون", "التاسع والعشرون", "الثلاثون" ]
+        |> List.drop (n - 1)
+        |> List.head
+        |> Maybe.map (\ordinal -> "الجزء " ++ ordinal)
 
 
 f : Float -> String
@@ -507,8 +672,8 @@ f =
     String.fromFloat
 
 
-viewLine : Sheet -> Progress -> Display -> Geometry -> Int -> Content -> Svg msg
-viewLine sheet progress display g index content =
+viewLine : Ornaments -> Sheet -> Progress -> Display -> Geometry -> Int -> Content -> Svg msg
+viewLine ornaments sheet progress display g index content =
     let
         top =
             bleed + toFloat index * g.step
@@ -527,20 +692,30 @@ viewLine sheet progress display g index content =
     case content of
         Heading surah title bounds ->
             Svg.g [ A.class "line", Html.Attributes.attribute "aria-label" ("Surah " ++ String.fromInt surah ++ " · سورة " ++ String.fromInt surah), Html.Attributes.attribute "role" "img" ]
-                ([ hit
-                 , pill 12 1188 cy (half * 0.84) "#e1ece4" []
+                (let
+                    -- Shrunk to the measure and most of the row, so the frame's
+                    -- rules stay clear of it.
+                    sx =
+                        measure / width
+
+                    sy =
+                        g.step * 0.82 / ornaments.cartouche.height
+
+                    cartoucheTop =
+                        cy - ornaments.cartouche.height * sy / 2
+
+                    t =
+                        ornaments.title
+                 in
+                 [ hit
+                 , Svg.use [ A.xlinkHref "#hifz-cartouche", A.transform ("matrix(" ++ String.join " " (List.map f [ sx, 0, 0, sy, center * (1 - sx), cartoucheTop ]) ++ ")") ] []
+                 , centered "hifz-titles" title [ Html.Attributes.attribute "lang" "en" ] bounds (cartoucheTop + (t.y + t.height / 2) * sy) (t.height * sy * 0.9) (t.width * sx) ink
                  ]
-                    ++ List.concatMap
-                        (\x ->
-                            [ circle x cy (half * 0.31) gold, circle x cy (half * 0.22) pine, circle x cy (half * 0.09) paper ]
-                        )
-                        [ 158, 1042 ]
-                    ++ [ centered "hifz-titles" title [ Html.Attributes.attribute "lang" "en" ] bounds cy (1.38 * half) ]
                 )
 
         Basmala glyphs bounds ->
             Svg.g [ A.class "line", Html.Attributes.attribute "aria-label" "بسم الله الرحمن الرحيم", Html.Attributes.attribute "role" "img" ]
-                [ hit, centered "hifz-basmala" glyphs [] bounds cy (1.6 * half) ]
+                [ hit, centered "hifz-basmala" glyphs [] bounds cy (1.6 * half) 900 ink ]
 
         Text list ->
             let
@@ -559,7 +734,7 @@ viewLine sheet progress display g index content =
                                         else
                                             Nothing
 
-                                    Marker ->
+                                    Marker _ ->
                                         Nothing
                             )
                         |> String.join " "
@@ -633,7 +808,7 @@ viewRun sheet progress display g line top ( run, left, right ) =
                     , Html.Attributes.attribute "data-at" (String.join ":" (List.map String.fromInt [ at.surah, at.ayah, at.word ]))
                     ]
 
-                Marker ->
+                Marker _ ->
                     [ Html.Attributes.attribute "data-line" (String.fromInt line) ]
 
         hit =
@@ -699,7 +874,19 @@ viewRun sheet progress display g line top ( run, left, right ) =
                     [ text "#936019" ]
 
                 MarkerStyle ->
-                    [ text gold ]
+                    case run.piece of
+                        Marker bounds ->
+                            let
+                                baseline =
+                                    cy + g.size * 0.34
+                            in
+                            medallion (left + (bounds.left + bounds.right) / 2 * g.size)
+                                (baseline - (bounds.top + bounds.bottom) / 2 * g.size)
+                                (max (bounds.right - bounds.left) (bounds.top - bounds.bottom) * g.size / 2)
+                                ++ [ text "#33492d" ]
+
+                        Word _ _ ->
+                            [ text gold ]
 
         noteMark =
             case note of
@@ -717,6 +904,43 @@ viewRun sheet progress display g line top ( run, left, right ) =
                     [ pill (left + pad) (right - pad) (top + half * 1.88) (half * 0.05) pine [] ]
     in
     hit :: noteMark ++ slot
+
+
+{-| The Madinah Mushaf's ayah marker: a pale disc tipped in pink above and
+below, behind the marker glyph's ring and number.
+-}
+medallion : Float -> Float -> Float -> List (Svg msg)
+medallion cx cy r =
+    let
+        tip dir =
+            let
+                base =
+                    cy + dir * r * 0.7
+
+                end =
+                    cy + dir * r * 1.28
+
+                w =
+                    r * 0.3
+
+                pt x y =
+                    f x ++ " " ++ f y
+            in
+            Svg.path
+                [ A.d
+                    ("M"
+                        ++ pt (cx - w) base
+                        ++ "C"
+                        ++ String.join " " [ pt (cx - w) (base + dir * r * 0.3), pt (cx - w * 0.2) (end - dir * r * 0.15), pt cx end ]
+                        ++ "C"
+                        ++ String.join " " [ pt (cx + w * 0.2) (end - dir * r * 0.15), pt (cx + w) (base + dir * r * 0.3), pt (cx + w) base ]
+                        ++ "Z"
+                    )
+                , A.fill "#d966a8"
+                ]
+                []
+    in
+    [ tip -1, tip 1, circle cx cy (r * 0.97) "#e3e8db" ]
 
 
 pill : Float -> Float -> Float -> Float -> String -> List (Svg.Attribute msg) -> Svg msg
@@ -773,13 +997,13 @@ circle x y r color =
     Svg.circle [ A.cx (f x), A.cy (f y), A.r (f r), A.fill color ] []
 
 
-{-| Scale a glyph run so its ink fits the height and 900 units of width, centered.
+{-| Scale a glyph run so its ink fits `h` by `w`, centered.
 -}
-centered : String -> String -> List (Svg.Attribute msg) -> Ink -> Float -> Float -> Svg msg
-centered family glyphs extra bounds cy h =
+centered : String -> String -> List (Svg.Attribute msg) -> Ink -> Float -> Float -> Float -> String -> Svg msg
+centered family glyphs extra bounds cy h w color =
     let
         scale =
-            min (h / max 0.001 (bounds.top - bounds.bottom)) (900 / max 0.001 (bounds.right - bounds.left))
+            min (h / max 0.001 (bounds.top - bounds.bottom)) (w / max 0.001 (bounds.right - bounds.left))
 
         x =
             center - (bounds.left + bounds.right) * 0.5 * scale
@@ -787,4 +1011,4 @@ centered family glyphs extra bounds cy h =
         baseline =
             cy + (bounds.top + bounds.bottom) * 0.5 * scale
     in
-    Svg.text_ ([ A.x (f x), A.y (f baseline), A.fontFamily family, A.fontSize (f scale), A.fill pine, A.class "glyphs", A.direction "ltr", A.unicodeBidi "bidi-override" ] ++ extra) [ Svg.text glyphs ]
+    Svg.text_ ([ A.x (f x), A.y (f baseline), A.fontFamily family, A.fontSize (f scale), A.fill color, A.class "glyphs", A.direction "ltr", A.unicodeBidi "bidi-override" ] ++ extra) [ Svg.text glyphs ]

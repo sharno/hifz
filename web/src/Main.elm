@@ -15,6 +15,7 @@ import Html.Events as E
 import Html.Keyed as Keyed
 import I18n exposing (Language(..), pick)
 import Json.Decode as D exposing (Decoder)
+import Ornaments exposing (Ornaments, PageStyle)
 import Practice exposing (AfterStop(..), Display(..), Hint(..), Meter(..), Place(..), Progress, Take(..), Tracking(..))
 import Process
 import Sheet exposing (PageData, Sheet, Target(..))
@@ -51,6 +52,9 @@ port recitation : (D.Value -> msg) -> Sub msg
 
 
 port languageChanged : (String -> msg) -> Sub msg
+
+
+port pageStyleChanged : (String -> msg) -> Sub msg
 
 
 port updateReady : (Bool -> msg) -> Sub msg
@@ -189,6 +193,10 @@ type alias App =
     , files : Files
     , installOffer : InstallOffer
     , viewport : Viewport
+    , ornaments : Ornaments
+
+    -- `Nothing` follows the window: full pages on tablets, compact on phones.
+    , pageStyle : Maybe PageStyle
     }
 
 
@@ -204,18 +212,22 @@ type alias Flags =
     , chapters : List Chapter
     , sections : List Section
     , viewport : Viewport
+    , ornaments : Ornaments
+    , pageStyle : Maybe PageStyle
     }
 
 
 flagsDecoder : Decoder Flags
 flagsDecoder =
-    D.map6 Flags
+    D.map8 Flags
         (D.field "language" D.string)
         (D.field "page" Sheet.pageDataDecoder)
         (D.field "verse" (D.map2 Verse (D.field "surah" D.int) (D.field "ayah" D.int)))
         (D.field "chapters" (D.list Book.chapterDecoder))
         (D.field "sections" (D.list Book.sectionDecoder))
         (D.field "viewport" (D.map2 Viewport (D.field "width" D.float) (D.field "height" D.float)))
+        (D.field "ornaments" Ornaments.decoder)
+        (D.field "pageStyle" (D.nullable D.string) |> D.map (Maybe.andThen Ornaments.styleFromCode))
 
 
 init : D.Value -> ( Model, Cmd Msg )
@@ -249,6 +261,8 @@ init value =
                         , files = NotStarted
                         , installOffer = NoOffer
                         , viewport = flags.viewport
+                        , ornaments = flags.ornaments
+                        , pageStyle = flags.pageStyle
                         }
                     , Cmd.none
                     )
@@ -263,6 +277,7 @@ type Msg
     | PageFailed Int
     | Recitation D.Value
     | LanguageChanged String
+    | PageStyleChanged String
     | UpdateReady Bool
     | FilesChanged D.Value
     | InstallOffered String
@@ -356,6 +371,9 @@ step msg app =
 
         LanguageChanged value ->
             ( { app | language = I18n.fromCode value }, Cmd.none )
+
+        PageStyleChanged value ->
+            ( { app | pageStyle = Ornaments.styleFromCode value }, Cmd.none )
 
         UpdateReady ready ->
             ( { app | updateReady = ready }, Cmd.none )
@@ -1542,7 +1560,8 @@ view model =
                 , A.lang (I18n.code app.language)
                 , A.dir (I18n.dir app.language)
                 ]
-                [ filesBar app
+                [ Ornaments.defs app.ornaments
+                , filesBar app
                 , installCard app
                 , case app.screen of
                     Reader ->
@@ -1631,17 +1650,35 @@ reader app =
         beside =
             width - 272 - 12
 
+        ratio =
+            pageRatio app
+
         side =
-            width > height && width >= 460 && beside >= above * 0.8
+            width > height && width >= 460 && beside >= above * ratio
     in
     if side then
         div [ A.class "reader side" ]
-            [ div [ A.class "paper-column", A.style "width" (String.fromFloat (min (height * 0.8) beside) ++ "px") ] [ paper app ]
+            [ div [ A.class "paper-column", A.style "width" (String.fromFloat (min (height * ratio) beside) ++ "px") ] [ paper app ]
             , div [ A.class "side-controls" ] [ toolbar app ]
             ]
 
     else
-        div [ A.class "reader" ] [ paper app, toolbar app ]
+        div [ A.class "reader", A.style "max-width" (String.fromFloat (max 720 (height * ratio + 380)) ++ "px") ] [ paper app, toolbar app ]
+
+
+pageStyle : App -> PageStyle
+pageStyle app =
+    Ornaments.resolve app.pageStyle app.viewport
+
+
+{-| The widest a page gets for its height, over both layouts, so turning
+between pages 2 and 3 never changes the reader's layout.
+-}
+pageRatio : App -> Float
+pageRatio app =
+    [ True, False ]
+        |> List.map (Ornaments.frame app.ornaments (pageStyle app) >> (\fr -> fr.width / fr.height))
+        |> List.foldl max 0
 
 
 paper : App -> Html Msg
@@ -1650,8 +1687,16 @@ paper app =
         panel left sheet =
             ( String.fromInt sheet.data.number
             , div [ A.class "panel", A.style "left" (String.fromInt left ++ "%") ]
-                [ Sheet.view app.progress app.display sheet ]
+                [ Sheet.view app.ornaments (surround sheet) app.progress app.display sheet ]
             )
+
+        surround sheet =
+            case pageStyle app of
+                Ornaments.Full ->
+                    Sheet.Printed (Sheet.running app.chapters app.sections sheet)
+
+                Ornaments.Compact ->
+                    Sheet.Bare
 
         side other =
             if other.data.number > app.sheet.data.number then
@@ -2228,6 +2273,7 @@ subscriptions model =
                 , pageFailed PageFailed
                 , recitation Recitation
                 , languageChanged LanguageChanged
+                , pageStyleChanged PageStyleChanged
                 , updateReady UpdateReady
                 , files FilesChanged
                 , find (\_ -> Find)

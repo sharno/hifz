@@ -1,6 +1,7 @@
 //! How each word looks for the current take, and painting lines with those looks.
 use super::*;
 use crate::practice::{Correction, Slip};
+use decor::{color, pixels};
 use tiny_skia::{FillRule, Paint, Pixmap, Rect, Stroke, StrokeDash, Transform};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -128,16 +129,7 @@ impl Geometry {
     }
     pub(super) fn draw(&self, content: &Content, styles: &[Look]) -> Result<(Pixels, String)> {
         let (pix, label) = self.raster(content, styles)?;
-        // tiny-skia stores premultiplied colors, Rune expects straight RGBA.
-        let rgba = pix
-            .pixels()
-            .iter()
-            .flat_map(|pixel| {
-                let c = pixel.demultiply();
-                [c.red(), c.green(), c.blue(), c.alpha()]
-            })
-            .collect();
-        Ok((Pixels::from_rgba(pix.width(), pix.height(), rgba), label))
+        Ok((pixels(&pix), label))
     }
     pub(super) fn raster(&self, content: &Content, styles: &[Look]) -> Result<(Pixmap, String)> {
         let height = self.step + 2 * BLEED;
@@ -145,19 +137,28 @@ impl Geometry {
         let y = self.step as f32 / 2.;
         let mut label = String::new();
         match content {
-            Content::Heading(s, shape) => {
+            Content::Heading(s, shape, cartouche) => {
                 label = format!("Surah {} · سورة {}", s.0, s.0);
-                pill(&mut pix, 12., 1188., y, y * 0.84, 0xe1ece4);
-                for x in [158., 1042.] {
-                    for (radius, ink) in [(0.31, GOLD), (0.22, PINE), (0.09, PAPER)] {
-                        if let Some(circle) = PathBuilder::from_circle(x, y, y * radius) {
-                            fill(&mut pix, &circle, ink, Transform::identity());
-                        }
-                    }
-                }
-                centered(&mut pix, shape, y, 1.38 * y);
+                // Shrunk to the measure and most of the row, so the frame's
+                // rules stay clear of it.
+                let sx = MEASURE / WIDTH as f32;
+                let sy = self.step as f32 * 0.82 / cartouche.height;
+                let top = y - cartouche.height * sy / 2.;
+                cartouche.art.paint(
+                    &mut pix,
+                    Transform::from_row(sx, 0., 0., sy, CENTER * (1. - sx), top + BLEED as f32),
+                );
+                let [_, title_y, width, height] = cartouche.title;
+                centered(
+                    &mut pix,
+                    shape,
+                    top + (title_y + height / 2.) * sy,
+                    height * sy * 0.9,
+                    width * sx,
+                    INK,
+                );
             }
-            Content::Basmala(shape) => centered(&mut pix, shape, y, 1.6 * y),
+            Content::Basmala(shape) => centered(&mut pix, shape, y, 1.6 * y, 900., INK),
             Content::Text(_) => {
                 for ((run, left, right), look) in self.positions(content).zip(styles) {
                     let width = right - left;
@@ -174,6 +175,7 @@ impl Geometry {
                             pill(&mut pix, left + pad, right - pad, y * 1.88, y * 0.05, PINE)
                         }
                     }
+                    let baseline = y + self.em * self.scale * 0.34;
                     let ink = match style {
                         Style::Wrong => {
                             pill(&mut pix, left + pad, right - pad, y, y * 0.26, 0xe8a597);
@@ -224,14 +226,26 @@ impl Geometry {
                         Style::Outside => Some(MUTED),
                         Style::Heard => Some(PINE),
                         Style::Hint => Some(0x936019),
-                        Style::Marker => Some(GOLD),
+                        Style::Marker => {
+                            let b = run.shape.path.bounds();
+                            let at =
+                                |x: f32, y: f32| [left + x * self.scale, baseline - y * self.scale];
+                            let [cx, cy] =
+                                at((b.left() + b.right()) / 2., (b.top() + b.bottom()) / 2.);
+                            medallion(
+                                &mut pix,
+                                cx,
+                                cy,
+                                b.width().max(b.height()) * self.scale / 2.,
+                            );
+                            Some(MARKER)
+                        }
                     };
                     if let Some(ink) = ink {
                         if let Piece::Word(_, text) = &run.piece {
                             label.push_str(text);
                             label.push(' ');
                         }
-                        let baseline = y + self.em * self.scale * 0.34;
                         #[cfg(test)]
                         {
                             let b = run.shape.path.bounds();
@@ -254,11 +268,6 @@ impl Geometry {
     }
 }
 
-fn color(rgb: u32) -> tiny_skia::Color {
-    let [_, r, g, b] = rgb.to_be_bytes();
-    tiny_skia::Color::from_rgba8(r, g, b, 255)
-}
-
 fn fill(pix: &mut Pixmap, path: &Path, ink: u32, transform: Transform) {
     let mut paint = Paint::default();
     paint.set_color(color(ink));
@@ -271,17 +280,51 @@ fn fill(pix: &mut Pixmap, path: &Path, ink: u32, transform: Transform) {
     );
 }
 
-fn centered(pix: &mut Pixmap, shape: &Shape, y: f32, h: f32) {
+/// Fits `shape` within `w` by `h`, centred on the line's middle and `y`.
+fn centered(pix: &mut Pixmap, shape: &Shape, y: f32, h: f32, w: f32, ink: u32) {
     let b = shape.path.bounds();
-    let scale = (h / b.height()).min(900. / b.width());
+    let scale = (h / b.height()).min(w / b.width());
     let x = CENTER - (b.left() + b.right()) * 0.5 * scale;
     let baseline = y + (b.top() + b.bottom()) * 0.5 * scale;
     fill(
         pix,
         &shape.path,
-        PINE,
+        ink,
         Transform::from_row(scale, 0., 0., -scale, x, baseline),
     );
+}
+
+/// The Madinah Mushaf's ayah marker: a pale disc tipped in pink above and
+/// below, behind the marker glyph's ring and number.
+fn medallion(pix: &mut Pixmap, cx: f32, cy: f32, r: f32) {
+    let tip = |dir: f32| {
+        let (base, end) = (cy + dir * r * 0.7, cy + dir * r * 1.28);
+        let w = r * 0.3;
+        let mut path = PathBuilder::new();
+        path.move_to(cx - w, base);
+        path.cubic_to(
+            cx - w,
+            base + dir * r * 0.3,
+            cx - w * 0.2,
+            end - dir * r * 0.15,
+            cx,
+            end,
+        );
+        path.cubic_to(
+            cx + w * 0.2,
+            end - dir * r * 0.15,
+            cx + w,
+            base + dir * r * 0.3,
+            cx + w,
+            base,
+        );
+        path.close();
+        path.finish()
+    };
+    for path in [tip(-1.), tip(1.)].into_iter().flatten() {
+        fill(pix, &path, PINK, Transform::identity());
+    }
+    dot(pix, cx, cy, r * 0.97, MARKER_DISC);
 }
 
 fn capsule(left: f32, right: f32, y: f32, h: f32) -> Option<Path> {

@@ -4,6 +4,7 @@ import { offlineControls, worker } from "./offline";
 import { installer, offer, route, type Installer, type Offer } from "./install";
 import { offline } from "./cache";
 import { language, local } from "./language";
+import { savedPageStyle } from "./page-style";
 import { titles } from "./titles";
 import { Glyphs } from "./glyphs";
 
@@ -13,8 +14,8 @@ type Report = (message: string, fraction?: number, detail?: string) => void;
 
 type Location = Readonly<{ surah: number; ayah: number; word: number }>;
 type Ink = Readonly<{ left: number; right: number; top: number; bottom: number }>;
-/** `path` is in font units, y up; `advance` is per 1px of font size. */
-type Run = Readonly<{ path: string; advance: number; at?: Location; text?: string }>;
+/** `path` is in font units, y up; `advance` and a marker's `ink` are per 1px of font size. */
+type Run = Readonly<{ path: string; advance: number; at?: Location; text?: string; ink?: Ink }>;
 type Line = Readonly<{ heading: number; title: string; ink: Ink }> | Readonly<{ basmala: string; ink: Ink }> | Readonly<{ runs: readonly Run[] }>;
 type MeasuredPage = Readonly<{ number: number; em: number; lines: readonly Line[] }>;
 type Files = Readonly<{ state: "loading"; fraction: number }> | Readonly<{ state: "ready" }> | Readonly<{ state: "idle" }>;
@@ -31,6 +32,7 @@ type Ports = Readonly<{
   pageFailed: Incoming<number>;
   recitation: Incoming<{ now: number; event: unknown }>;
   languageChanged: Incoming<string>;
+  pageStyleChanged: Incoming<string>;
   updateReady: Incoming<boolean>;
   files: Incoming<Files>;
   find: Incoming<null>;
@@ -148,9 +150,12 @@ async function loadPage(number: number): Promise<MeasuredPage> {
     const row = rows.next();
     if (row.done || row.value.length !== tokens.length) throw new Error(`Glyphs do not match page ${number}`);
     return tokens.map((token, i): Run => {
-      const {path, advance} = row.value[i]!;
+      const {path, advance, bounds} = row.value[i]!;
       const run = {path, advance: advance / traced.em};
-      return "Marker" in token ? run : {...run, at: token.Word.at, text: token.Word.text};
+      const em = traced.em;
+      return "Marker" in token
+        ? {...run, ink: {left: bounds.left / em, right: bounds.right / em, top: bounds.top / em, bottom: bounds.bottom / em}}
+        : {...run, at: token.Word.at, text: token.Word.text};
     });
   };
   return {number, em: traced.em, lines: lines.map((line): Line => {
@@ -401,17 +406,19 @@ function savingData() {
 export async function boot(report: Report) {
   const [saved, surah, ayah] = lastPage();
   report(local("Opening the Mushaf…", "جارٍ فتح المصحف…"));
-  const [first, chapters, sections] = await Promise.all([
+  const [first, chapters, sections, ornaments] = await Promise.all([
     // A browser may evict a previously read page while keeping its bookmark.
     page(saved).catch(() => page(1)),
     fetchBook("chapters.json").then(r => r.json()),
     fetchBook("sections.json").then(r => r.json()),
+    fetchBook("ornaments.json").then(r => r.json()),
   ]);
   const node = document.getElementById("app");
   if (!node) throw new Error("Missing app root");
   const verse = first.number === saved ? {surah, ayah} : {surah: 1, ayah: 1};
   const app = globalThis.Elm.Main.init({node, flags: {
-    language: language(), page: first, verse, chapters, sections,
+    language: language(), page: first, verse, chapters, sections, ornaments,
+    pageStyle: savedPageStyle(),
     viewport: {width: innerWidth, height: innerHeight},
   }});
   const ports = app.ports;
@@ -421,6 +428,7 @@ export async function boot(report: Report) {
   const openSettings = offlineControls({
     updateReady: ready => ports.updateReady.send(ready),
     languageChanged: code => ports.languageChanged.send(code),
+    pageStyleChanged: code => ports.pageStyleChanged.send(code),
   }, install);
   installOffers(ports, install);
   ports.openSettings.subscribe(() => openSettings());
