@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Hifz · حفظ
-Comment=Quran memorization with offline recitation feedback
-Comment[ar]=حفظ القرآن ومراجعة التلاوة بلا إنترنت
-Exec=Hifz
-Icon=hifz
-Terminal=false
-Categories=Education;

@@ -246,10 +246,6 @@ fn shortcut(s: &mut Reader, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>> {
-    // Swift's static linker can discard Rune's pre-main registration constructor.
-    // Register the platform and paint hooks before creating the first window.
-    #[cfg(target_vendor = "apple")]
-    rune::ensure_el_hooks();
     let mut spec = AppSpec::without_init("Hifz · حفظ", (560., 780.), view);
     spec.on_key = Some(shortcut);
     let app = App::new(spec);
@@ -257,16 +253,5 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
     let mut state =
         Reader::load(host, page, verse, &app, language).context("opening the Mushaf")?;
     state.check_for_updates();
-    let app = app.with_state(state);
-    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "windows"))]
-    let app = app.on_focus(|s, focused, _| {
-        // The Apple microphone permission dialog can take focus during startup.
-        let recording = matches!(s.take, Take::Listening(..))
-            || (cfg!(any(target_os = "windows", target_os = "linux"))
-                && matches!(s.take, Take::Preparing | Take::Loading));
-        if !focused && recording {
-            s.recite();
-        }
-    });
-    Ok(app)
+    Ok(app.with_state(state))
 }

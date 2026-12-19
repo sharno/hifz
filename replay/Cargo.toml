@@ -1,25 +1,17 @@
 [package]
-name = "hifz-desktop"
+name = "replay"
 version = "0.1.0"
 edition = "2024"
 publish = false
+description = "Records real Tilawa sessions through the practice rules for the Elm replay tests"
 
 [dependencies]
 anyhow.workspace = true
 book = { path = "../book" }
-cpal = "0.18"
-crossbeam-channel = "0.5"
-dirs = "6"
 hifz = { path = ".." }
 hound = "3.5"
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "load-dynamic", "api-24"] }
 rquickjs = { version = "0.15", features = ["array-buffer"] }
-serde_json.workspace = true
-
-[target.'cfg(windows)'.build-dependencies]
-winresource = "0.1"
-
-[dev-dependencies]
-rune-time = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6" }
+rune-time = { git = "https://github.com/anomalyco/rune", rev = "a517efc6da03d897b89a3bb9a69881a0ccb5f56e" }
 serde.workspace = true
-tempfile = "3"
+serde_json.workspace = true

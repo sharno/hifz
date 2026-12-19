@@ -1,8 +1,8 @@
 name: Release Hifz
 
-# A version tag builds every package into a draft release. The publisher then
+# A version tag builds the signed APK into a draft release. The publisher then
 # signs its checksums and publishes it (`cargo run -p xtask -- publish vX.Y.Z`),
-# so the apps never see a release before its builds are attached.
+# so the app never sees a release before its APK is attached.
 on:
   push:
     tags: ['v*']
@@ -26,7 +26,7 @@ jobs:
         run: |
           rustc --version
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libxkbcommon-x11-dev
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo run --locked -p xtask -- assets
@@ -72,79 +72,6 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  desktop:
-    uses: ./.github/workflows/desktop.yml
-
-  apple:
-    # Use Swift 6.4 for universal builds. Swift 6.3 copies ONNX twice.
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {platform: universal, runner: xcode-27, target: x86_64-apple-darwin, archive: Hifz-macOS.zip}
-          - {platform: ios, runner: macos-26, target: aarch64-apple-ios, archive: Hifz-iOS-unsigned.ipa}
-          - {platform: simulator, runner: macos-26, target: aarch64-apple-ios-sim, archive: Hifz-iOS-simulator.zip}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: rust
-        with:
-          path: target
-          key: ${{ matrix.runner }}-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Build Swift and Rust for ${{ matrix.platform }}
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          IPHONEOS_DEPLOYMENT_TARGET: '16.0'
-          MACOSX_DEPLOYMENT_TARGET: '14.0'
-        run: |
-          swift --version
-          rustup target add "${{ matrix.target }}"
-          cargo run --locked -p xtask -- "${{ matrix.platform }}"
-      # Reuse the compiled Rust dependencies even when Swift packaging fails.
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() && steps.rust.outputs.cache-hit != 'true' && steps.rust.outputs.cache-primary-key != '' }}
-        with:
-          path: target
-          key: ${{ steps.rust.outputs.cache-primary-key }}
-      - name: Verify and archive the universal app
-        if: matrix.platform == 'universal'
-        run: |
-          lipo build/Hifz.app/Contents/MacOS/Hifz -verify_arch arm64
-          lipo build/Hifz.app/Contents/MacOS/Hifz -verify_arch x86_64
-          ditto -c -k --keepParent build/Hifz.app build/Hifz-macOS.zip
-      - name: Verify the unsigned iPhone package
-        if: matrix.platform == 'ios'
-        run: |
-          unzip -tq build/Hifz-iOS-unsigned.ipa
-          lipo build/Payload/Hifz.app/Hifz -verify_arch arm64
-          test -f build/Payload/Hifz.app/Tilawa_Tilawa.bundle/tilawa-embedded.js
-      - name: Launch on an iPhone simulator and archive the app
-        if: matrix.platform == 'simulator'
-        run: |
-          device=$(xcrun simctl list devices available -j | jq -er 'first(.devices[][] | select(.name | startswith("iPhone")) | .udid)')
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" build/simulator/Hifz.app
-          xcrun simctl launch "$device" com.sharno.hifz
-          ditto -c -k --keepParent build/simulator/Hifz.app build/Hifz-iOS-simulator.zip
-          xcrun simctl io "$device" screenshot build/iphone.png
-          xcrun simctl spawn "$device" launchctl list | awk '/^[0-9]+[[:space:]].*com\.sharno\.hifz/ {found=1} END {exit !found}'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && matrix.platform == 'simulator'
-        with:
-          name: iphone-preview
-          path: build/iphone.png
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.platform }}
-          path: build/${{ matrix.archive }}
-          if-no-files-found: error
-          compression-level: 0
-
   # Keep signing credentials off the Gradle runners.
   sign:
     needs: [test, android]
@@ -176,22 +103,20 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [sign, apple, desktop]
+    needs: sign
     permissions:
       contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{android,universal,ios,simulator,windows,linux}'
-          merge-multiple: true
-      - name: Attach all builds to a draft release
+          name: android
+      - name: Attach the APK to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          files=(Hifz.apk Hifz-Linux-x64.AppImage Hifz-Windows-x64.zip Hifz-macOS.zip Hifz-iOS-unsigned.ipa Hifz-iOS-simulator.zip)
-          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum Hifz.apk > SHA256SUMS
           if ! draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Hifz ${TAG#v} · حفظ" --notes ""
           elif [[ "$draft" != true ]]; then
@@ -199,4 +124,4 @@ jobs:
             echo "::error::$TAG is already published"
             exit 1
           fi
-          gh release upload "$TAG" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" Hifz.apk SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

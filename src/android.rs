@@ -2,7 +2,7 @@ use crate::{
     Host, Page, Selection, Surah, Verse,
     practice::Event,
     ui,
-    update::{Declined, Handoff, Installer, Package},
+    update::{Declined, Installer, Package},
 };
 use anyhow::{Context, Result};
 use jni::{
@@ -62,7 +62,7 @@ impl Installer for Android {
         let path: String = env.get_string(&JString::from(path))?.into();
         Ok(path.into())
     }
-    fn install(&self, package: Package) -> Result<Handoff> {
+    fn install(&self, package: Package) -> Result<()> {
         let mut env = self.vm.get_env()?;
         let path = env.new_string(package.path().to_str().context("Update path")?)?;
         env.call_method(
@@ -71,7 +71,7 @@ impl Installer for Android {
             "(Ljava/lang/String;)V",
             &[JValue::Object(&path)],
         )?;
-        Ok(Handoff::Confirm)
+        Ok(())
     }
 }
 

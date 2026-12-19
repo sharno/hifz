@@ -8,6 +8,7 @@
     <!-- Rune gates its isolated ApiXX helpers at their call sites and keeps legacy Back. -->
     <issue id="NewApi">
         <ignore path="build/generated/rune/dev/rune/RuneActivity.kt" />
+        <ignore path="build/generated/rune/dev/rune/RuneView.kt" />
         <ignore path="build/generated/rune/dev/rune/RuneUserPresence.kt" />
     </issue>
     <issue id="GestureBackNavigation">

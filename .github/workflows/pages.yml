@@ -5,13 +5,10 @@ on:
     branches: [main]
     paths-ignore:
       - '**.md'
-      - 'macos/Sources/**'
-      - 'macos/Package.*'
-      - 'ios/**'
-      - 'tools/src/apple.rs'
+      - 'src/main/**'
+      - 'src/androidTest/**'
+      - 'replay/**'
       - '.github/workflows/release.yml'
-      - '.github/workflows/desktop.yml'
-      - 'desktop/**'
   workflow_dispatch:
 
 permissions:

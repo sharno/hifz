@@ -1,1 +1,0 @@
-module HifzCore { header "hifz.h" export * }

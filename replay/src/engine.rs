@@ -1,6 +1,5 @@
-//! Native ONNX bridge for Tilawa's embedded SDK, shared by the two desktop hosts.
-use anyhow::{Context, Result, bail, ensure};
-use hifz::practice::Event;
+//! Native ONNX bridge for Tilawa's embedded SDK, so recordings use the same models as the apps.
+use anyhow::{Result, bail};
 use ort::{
     session::Session,
     value::{DynValue, Tensor, TensorElementType},
@@ -21,7 +20,6 @@ pub enum Model {
 }
 
 impl Model {
-    pub const SHIPPED: Self = Self::Full;
     fn tier(self) -> &'static str {
         match self {
             Self::Lite => "lite",
@@ -170,21 +168,8 @@ impl Engine {
         Ok(Self(context))
     }
 
+    /// Streams `audio` through Tilawa and hands over each event as Tilawa sent it.
     pub fn recite(
-        &self,
-        passage: Passage,
-        audio: impl Iterator<Item = Result<Vec<f32>>>,
-        rate: u32,
-        mut deliver: impl FnMut(Event),
-    ) -> Result<()> {
-        self.recite_raw(passage, audio, rate, |event| {
-            deliver(serde_json::from_value(event)?);
-            Ok(())
-        })
-    }
-
-    /// Like `recite`, with each event as Tilawa sent it. The replay records these.
-    pub fn recite_raw(
         &self,
         passage: Passage,
         audio: impl Iterator<Item = Result<Vec<f32>>>,
@@ -220,62 +205,4 @@ impl Engine {
             result
         })
     }
-}
-
-pub fn verify(root: &Path, clip: &Path) -> Result<()> {
-    use hifz::practice::{Check, Lock, Mistake, Verdict};
-    let engine = Engine::load(root, Model::SHIPPED)?;
-    let mut reader = hound::WavReader::open(clip)?;
-    let spec = reader.spec();
-    ensure!(
-        spec.sample_rate == 16000 && spec.channels == 1,
-        "Invalid clip format"
-    );
-    let samples = reader
-        .samples::<i16>()
-        .map(|s| s.map(|v| f32::from(v) / 32768.))
-        .collect::<hound::Result<Vec<_>>>()?;
-    let blocks = samples.chunks(1600);
-    ensure!(blocks.len() > 159, "Incomplete Yā-Sīn clip");
-    let passage = Passage {
-        surah: 36,
-        first: 1,
-        last: 12,
-    };
-    for omit in [false, true] {
-        let audio = blocks
-            .clone()
-            .enumerate()
-            .filter(|(i, _)| !omit || !(98..159).contains(i))
-            .map(|(_, samples)| Ok(samples.to_vec()));
-        let mut aligned = false;
-        let mut skipped = false;
-        engine
-            .recite(passage, audio, spec.sample_rate, |event| match event {
-                Event::Position {
-                    state: Lock::Locked,
-                    observed,
-                    ..
-                } => {
-                    aligned |= observed.first().is_some_and(|c| c.word.ayah == 5);
-                }
-                Event::Checker(Verdict {
-                    location,
-                    reason: Mistake::SkippedPassage,
-                    state,
-                    due,
-                    ..
-                }) if location.ayah == 3 && location.word == 1 => {
-                    skipped |= matches!(state, Check::Confirmed)
-                        || (matches!(state, Check::Suspected) && due);
-                }
-                _ => {}
-            })
-            .context("checking Yā-Sīn")?;
-        ensure!(
-            aligned && skipped == omit,
-            "Expected omitted={omit}, got aligned={aligned}, skipped={skipped}"
-        );
-    }
-    Ok(())
 }

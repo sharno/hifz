@@ -1,5 +1,5 @@
-//! Finds, downloads and verifies native releases. Hosts that can replace
-//! themselves implement [`Installer`]; the rest open the download in a browser.
+//! Finds, downloads and verifies Android releases. The Android host installs
+//! them; the desktop preview has no installer and opens the browser instead.
 use anyhow::{Context, Result, ensure};
 use ring::{digest, signature};
 use semver::Version;
@@ -12,19 +12,7 @@ use std::{
 };
 
 pub(crate) const CURRENT: &str = env!("CARGO_PKG_VERSION");
-pub(crate) const PACKAGE: &str = if cfg!(target_os = "android") {
-    "Hifz.apk"
-} else if cfg!(all(target_os = "ios", target_abi = "sim")) {
-    "Hifz-iOS-simulator.zip"
-} else if cfg!(target_os = "ios") {
-    "Hifz-iOS-unsigned.ipa"
-} else if cfg!(target_os = "macos") {
-    "Hifz-macOS.zip"
-} else if cfg!(target_os = "windows") {
-    "Hifz-Windows-x64.zip"
-} else {
-    "Hifz-Linux-x64.AppImage"
-};
+pub(crate) const PACKAGE: &str = "Hifz.apk";
 pub(crate) const RELEASES: &str = "https://github.com/sharno/hifz/releases";
 const LATEST: &str = "https://api.github.com/repos/sharno/hifz/releases/latest";
 /// Signs each release's checksums. `cargo run -p xtask -- publish` holds the
@@ -34,7 +22,7 @@ pub(crate) const PUBLIC_KEY: [u8; 32] = [
     159, 148, 42, 17, 137, 165, 96, 154, 19, 78, 251,
 ];
 
-/// A newer release with a build for this platform.
+/// A newer release with an APK.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Update {
     pub(crate) version: Version,
@@ -118,18 +106,6 @@ impl Package {
     }
 }
 
-/// What happens after an installer took the package.
-#[derive(Debug, PartialEq)]
-pub enum Handoff {
-    /// The package replaced this app in place; start it again.
-    Relaunch,
-    /// The installer already started the new version; quit this one.
-    Quit,
-    /// The system asks the user to confirm and reports back through
-    /// [`crate::ui::Reader::declined`] unless the update succeeds.
-    Confirm,
-}
-
 /// How a system install prompt ended without installing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Declined {
@@ -140,24 +116,10 @@ pub enum Declined {
 pub trait Installer {
     /// A writable folder for the download. The app clears it on launch.
     fn downloads(&self) -> Result<PathBuf>;
-    fn install(&self, package: Package) -> Result<Handoff>;
-}
-
-/// Moves `new` to `target`, keeping the old `target` at `backup`. Renames keep
-/// a running app's open files valid, and a failed swap puts the old one back.
-pub fn replace(target: &Path, new: &Path, backup: &Path) -> Result<()> {
-    let existed = target.exists();
-    if existed {
-        fs::rename(target, backup).with_context(|| format!("Moving {} aside", target.display()))?;
-    }
-    fs::rename(new, target)
-        .or_else(|error| {
-            if existed {
-                fs::rename(backup, target)?;
-            }
-            Err(error)
-        })
-        .with_context(|| format!("Replacing {}", target.display()))
+    /// Opens the system install prompt. Android replaces the process when the
+    /// update succeeds; anything else comes back through
+    /// [`crate::ui::Reader::declined`].
+    fn install(&self, package: Package) -> Result<()>;
 }
 
 /// The signed bytes: the tag binds the checksums to one version, so an old

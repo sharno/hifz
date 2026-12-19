@@ -2,11 +2,13 @@
 //! what a reciter would see: how long until the page follows, and which words
 //! appear before they are finished or without being recited at all.
 //!
-//! cargo run --release -p hifz-desktop --example replay -- build/native build/generated/clip/yasin.wav lite full
+//! cargo run --release -p replay -- build/replay build/generated/clip/yasin.wav lite full
 use anyhow::{Context, Result, ensure};
 use book::{Location, Surah};
 use hifz::practice::{Event, Lock, Meter, Place, Progress, Selection, Take, Tracking};
-use hifz_desktop::engine::{Engine, Model, Passage};
+mod engine;
+
+use engine::{Engine, Model, Passage};
 use rune_time::Duration;
 use rune_time::Instant;
 use serde::Deserialize;
@@ -347,7 +349,7 @@ fn run(
             }
         }
     };
-    // Like the desktop host, report each block's level before Tilawa hears it.
+    // Like the Android host, report each block's level before Tilawa hears it.
     let audio = kept.iter().enumerate().map(|(k, &i)| {
         clock.set((i as u64 + 1) * BLOCK_MS);
         session.set((k as u64 + 1) * BLOCK_MS);
@@ -356,7 +358,7 @@ fn run(
         observe(json!({"type": "level", "rms": rms}), Event::Level { rms });
         Ok(block.to_vec())
     });
-    engine.recite_raw(passage, audio, 16000, |raw| {
+    engine.recite(passage, audio, 16000, |raw| {
         let event = serde_json::from_value(raw.clone())?;
         observe(raw, event);
         Ok(())

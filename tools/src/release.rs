@@ -14,14 +14,7 @@ use std::{
     process::Command,
 };
 
-const ASSETS: [&str; 6] = [
-    "Hifz.apk",
-    "Hifz-Linux-x64.AppImage",
-    "Hifz-Windows-x64.zip",
-    "Hifz-macOS.zip",
-    "Hifz-iOS-unsigned.ipa",
-    "Hifz-iOS-simulator.zip",
-];
+const ASSETS: [&str; 1] = ["Hifz.apk"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -136,7 +129,7 @@ pub fn publish(tag: &str) -> Result<()> {
         ASSETS.iter().all(|name| listed
             .lines()
             .any(|line| line.ends_with(&format!("  {name}")))),
-        "SHA256SUMS doesn't list every build"
+        "SHA256SUMS doesn't list the APK"
     );
     let signature = dir.join("SHA256SUMS.sig");
     fs::write(&signature, pair.sign(&message(tag, &sums)).as_ref())?;

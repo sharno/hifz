@@ -1,5 +1,5 @@
 use super::*;
-use crate::update::{self, CURRENT, Declined, Handoff, Latest, PACKAGE, Package, Update};
+use crate::update::{self, CURRENT, Declined, Latest, Package, Update};
 use std::{fs, path::PathBuf, thread};
 
 #[derive(Debug, PartialEq)]
@@ -9,7 +9,7 @@ enum Status {
     Current,
     Available(Update),
     Downloading(Update, u8),
-    /// The system install prompt is showing (Android).
+    /// Android's install prompt is showing.
     Confirming(Update),
     Failed(Failure),
 }
@@ -22,7 +22,8 @@ enum Failure {
     Browser,
 }
 
-/// How this build puts an update in place.
+/// How this build puts an update in place: the Android host installs it,
+/// the desktop preview opens the browser.
 #[derive(Clone, Copy)]
 enum Delivery {
     Install,
@@ -102,7 +103,7 @@ impl Updates {
                     &dir,
                     &mut report,
                 );
-                app.update(move |s, tx| s.downloaded(result, tx));
+                app.update(move |s, _| s.downloaded(result));
             }) {
             Ok(_) => Status::Downloading(started, 0),
             Err(_) => Status::Failed(Failure::Install(started)),
@@ -134,7 +135,7 @@ impl Reader {
         }
     }
 
-    fn downloaded(&mut self, result: Result<Package>, tx: &mut Tx) {
+    fn downloaded(&mut self, result: Result<Package>) {
         // A result for a download the user no longer waits on changes nothing.
         let update = match &self.updates.status {
             Status::Downloading(update, _) => update.clone(),
@@ -145,20 +146,12 @@ impl Reader {
             | Status::Confirming(_)
             | Status::Failed(_) => return,
         };
-        let handoff = result.and_then(|package| match self.host.installer() {
+        let installed = result.and_then(|package| match self.host.installer() {
             Some(installer) => installer.install(package),
             None => Err(anyhow::anyhow!("This build can't install updates")),
         });
-        self.updates.status = match handoff {
-            Ok(Handoff::Relaunch) => {
-                tx.relaunch();
-                Status::Confirming(update)
-            }
-            Ok(Handoff::Quit) => {
-                tx.quit();
-                Status::Confirming(update)
-            }
-            Ok(Handoff::Confirm) => Status::Confirming(update),
+        self.updates.status = match installed {
+            Ok(()) => Status::Confirming(update),
             Err(e) => {
                 eprintln!("Hifz update failed: {e:#}");
                 Status::Failed(Failure::Install(update))
@@ -191,9 +184,6 @@ impl Reader {
             (Status::Current, _) => ("You’re up to date", "لديك أحدث إصدار"),
             (Status::Available(_), Delivery::Install) => {
                 ("A new version is ready", "يتوفّر إصدار جديد")
-            }
-            (Status::Available(_), Delivery::Browser) if PACKAGE == "Hifz-iOS-unsigned.ipa" => {
-                ("Sign the IPA before installing", "وقّع ملف IPA قبل التثبيت")
             }
             (Status::Available(_), Delivery::Browser) => {
                 ("Download in your browser", "نزّل التحديث من المتصفّح")
@@ -337,12 +327,12 @@ fn action(key: &'static str, title: String) -> El {
 mod tests {
     use super::*;
     use crate::ui::tests::tap;
-    use rune::{Env, Runtime, Shell};
+    use rune::{Env, Runtime};
     use semver::Version;
     use std::cell::RefCell;
 
     struct Installing {
-        handoff: fn() -> Result<Handoff>,
+        outcome: fn() -> Result<()>,
         installed: RefCell<Vec<PathBuf>>,
     }
 
@@ -365,9 +355,9 @@ mod tests {
         fn downloads(&self) -> Result<PathBuf> {
             Ok(std::env::temp_dir().join("hifz-ui-test-downloads"))
         }
-        fn install(&self, package: Package) -> Result<Handoff> {
+        fn install(&self, package: Package) -> Result<()> {
             self.installed.borrow_mut().push(package.path().to_owned());
-            (self.handoff)()
+            (self.outcome)()
         }
     }
 
@@ -387,9 +377,9 @@ mod tests {
         Ok(rt)
     }
 
-    fn installing(handoff: fn() -> Result<Handoff>) -> Box<Installing> {
+    fn installing(outcome: fn() -> Result<()>) -> Box<Installing> {
         Box::new(Installing {
-            handoff,
+            outcome,
             installed: RefCell::new(Vec::new()),
         })
     }
@@ -408,43 +398,26 @@ mod tests {
         tap(&mut rt, "download-update", 0.1)?;
         assert_eq!(
             rt.take_url_requests(),
-            vec![format!(
-                "https://github.com/sharno/hifz/releases/download/v1.2.3/{PACKAGE}"
-            )]
+            vec!["https://github.com/sharno/hifz/releases/download/v1.2.3/Hifz.apk".to_owned()]
         );
         Ok(())
     }
 
     #[test]
-    fn a_verified_download_goes_to_the_installer_then_restarts() -> Result<()> {
-        let mut rt = settings(
-            installing(|| Ok(Handoff::Relaunch)),
-            Status::Downloading(update(), 40),
-        )?;
+    fn a_verified_download_opens_the_install_prompt() -> Result<()> {
+        let host = installing(|| Ok(()));
+        let mut rt = settings(host, Status::Downloading(update(), 40))?;
         assert!(rt.find("update-progress").is_some());
-        let package = PathBuf::from("Hifz.pkg");
-        rt.update(|s, tx| s.downloaded(Ok(Package::verified(package)), tx));
-        assert_eq!(rt.take_shell_request(), Some(Shell::Relaunch));
+        rt.update(|s, _| s.downloaded(Ok(Package::verified("Hifz.apk".into()))));
         assert_eq!(rt.state.updates.status, Status::Confirming(update()));
-
-        let mut rt = settings(
-            installing(|| Ok(Handoff::Quit)),
-            Status::Downloading(update(), 99),
-        )?;
-        rt.update(|s, tx| s.downloaded(Ok(Package::verified("Hifz.pkg".into())), tx));
-        assert_eq!(rt.take_shell_request(), Some(Shell::Quit));
         Ok(())
     }
 
     #[test]
     fn failed_or_declined_installs_offer_another_way() -> Result<()> {
         // A bad signature never reaches the installer and falls back to the browser.
-        let mut rt = settings(
-            installing(|| Ok(Handoff::Relaunch)),
-            Status::Downloading(update(), 99),
-        )?;
-        rt.update(|s, tx| s.downloaded(Err(anyhow::anyhow!("unsigned")), tx));
-        assert_eq!(rt.take_shell_request(), None);
+        let mut rt = settings(installing(|| Ok(())), Status::Downloading(update(), 99))?;
+        rt.update(|s, _| s.downloaded(Err(anyhow::anyhow!("unsigned"))));
         assert_eq!(
             rt.state.updates.status,
             Status::Failed(Failure::Install(update()))
@@ -453,18 +426,15 @@ mod tests {
         assert!(rt.find("download-update").is_some());
 
         // Android: cancelling the system prompt offers Install again; an error offers the browser.
-        let mut rt = settings(
-            installing(|| Ok(Handoff::Confirm)),
-            Status::Downloading(update(), 99),
-        )?;
-        rt.update(|s, tx| s.downloaded(Ok(Package::verified("Hifz.apk".into())), tx));
+        let mut rt = settings(installing(|| Ok(())), Status::Downloading(update(), 99))?;
+        rt.update(|s, _| s.downloaded(Ok(Package::verified("Hifz.apk".into()))));
         assert_eq!(rt.state.updates.status, Status::Confirming(update()));
-        rt.state.declined(Declined::Cancelled);
+        rt.update(|s, _| s.declined(Declined::Cancelled));
         assert_eq!(rt.state.updates.status, Status::Available(update()));
         rt.frame(1.);
         assert!(rt.find("install-update").is_some());
         rt.state.updates.status = Status::Confirming(update());
-        rt.state.declined(Declined::Failed);
+        rt.update(|s, _| s.declined(Declined::Failed));
         assert_eq!(
             rt.state.updates.status,
             Status::Failed(Failure::Install(update()))
@@ -472,15 +442,15 @@ mod tests {
 
         // A late result from an abandoned step changes nothing.
         rt.state.updates.status = Status::Current;
-        rt.update(|s, tx| s.downloaded(Ok(Package::verified("Hifz.apk".into())), tx));
-        rt.state.declined(Declined::Cancelled);
+        rt.update(|s, _| s.downloaded(Ok(Package::verified("Hifz.apk".into()))));
+        rt.update(|s, _| s.declined(Declined::Cancelled));
         assert_eq!(rt.state.updates.status, Status::Current);
 
         let mut rt = settings(
             installing(|| anyhow::bail!("read-only")),
             Status::Downloading(update(), 99),
         )?;
-        rt.update(|s, tx| s.downloaded(Ok(Package::verified("Hifz.apk".into())), tx));
+        rt.update(|s, _| s.downloaded(Ok(Package::verified("Hifz.apk".into()))));
         assert_eq!(
             rt.state.updates.status,
             Status::Failed(Failure::Install(update()))
