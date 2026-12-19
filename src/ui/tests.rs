@@ -18,7 +18,7 @@ impl Host for TestHost {
     }
 }
 impl crate::Microphone for TestHost {
-    fn begin(&self, _: &Selection) -> Result<()> {
+    fn begin(&self, _: Passage, _: Checks) -> Result<()> {
         Ok(())
     }
     fn stop(&self) -> Result<()> {
@@ -57,6 +57,35 @@ fn page_turn_waits_for_recording_then_keeps_listening_on_the_next_page() -> Resu
     // The next page keeps listening, with a fresh take.
     assert_eq!(rt.state.page.number, Page(2));
     assert_eq!(rt.state.take, Take::Preparing);
+    assert_eq!(rt.state.progress, Progress::default());
+    // Turning back keeps listening on the first page, with its mark still there.
+    swipe(&mut rt, -90., 1., TouchPhase::Ended)?;
+    rt.state.hear(Event::Finished);
+    assert_eq!(rt.state.page.number, Page(1));
+    assert_eq!(rt.state.take, Take::Preparing);
+    assert_eq!(rt.state.progress.marks.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn turning_back_to_a_page_keeps_what_was_revealed_there() -> Result<()> {
+    let state = Reader::new(Box::new(crate::Local), Page(1), Verse::first(Surah(1)))?;
+    let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
+    rt.frame(0.);
+    tap(&mut rt, "resume", 0.05)?;
+    tap(&mut rt, "recite", 0.05)?;
+    tap(&mut rt, "line", 0.05)?;
+    let revealed = rt.state.progress.clone();
+    assert!(!revealed.hints.is_empty());
+    swipe(&mut rt, 90., 1., TouchPhase::Ended)?;
+    assert_eq!(rt.state.page.number, Page(2));
+    assert_eq!(rt.state.progress, Progress::default());
+    swipe(&mut rt, -90., 1., TouchPhase::Ended)?;
+    assert_eq!(rt.state.page.number, Page(1));
+    assert_eq!(rt.state.progress, revealed);
+    assert!(rt.state.page.painted(&revealed, rt.state.display));
+    // Picking a place from the list starts over there.
+    rt.state.open(Page(1), Some(Verse::first(Surah(1))));
     assert_eq!(rt.state.progress, Progress::default());
     Ok(())
 }
@@ -249,15 +278,12 @@ fn holding_a_hidden_word_selects_it_without_turning_the_page() -> Result<()> {
     assert_eq!(rt.state.take, Take::Ready);
     assert_eq!(rt.state.progress, Progress::default());
     assert_eq!(rt.state.page.number, Page(1));
-    // Tilawa starts at the ayah. Its first two words stay visible as a read-in.
-    let selection = &rt.state.page.selection;
-    let at = selection.recall;
-    assert_eq!((at.ayah, at.word), (1, 3));
-    let (_, opening) = *selection.words.first().context("opening word")?;
-    assert!(selection.given(opening) && opening.word == 1);
+    // Holding a word inside an ayah starts at the ayah.
+    let start = rt.state.page.selection.start().context("start")?;
+    assert_eq!((start.ayah, start.word), (1, 1));
     tap(&mut rt, "ayah", 0.05)?;
-    assert_eq!(rt.state.progress.hints.first(), Some(&at));
-    assert_eq!(rt.state.progress.hints.len(), 2);
+    assert_eq!(rt.state.progress.hints.first(), Some(&start));
+    assert_eq!(rt.state.progress.hints.len(), 4);
     Ok(())
 }
 

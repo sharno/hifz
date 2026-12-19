@@ -200,3 +200,17 @@ test("iOS gets the Share steps once", async ({page}) => {
   await expect(page.getByRole("button", {name: "Settings"})).toBeVisible();
   await expect(card).toHaveCount(0);
 });
+
+test("turning back to a page keeps what was revealed there", async ({page}) => {
+  await page.goto(site);
+  await expectReader(page);
+  await page.getByRole("button", {name: /^Continue/}).click();
+  await page.getByRole("button", {name: "Reveal line"}).click();
+  const controls = page.locator(".controls");
+  await expect(controls).toContainText(/Next · Ayah \d+, word \d+/);
+  const next = await controls.textContent();
+  await page.getByRole("button", {name: "Next page"}).click();
+  await expect(controls).not.toHaveText(next ?? "");
+  await page.getByRole("button", {name: "Previous page"}).click();
+  await expect(controls).toHaveText(next ?? "");
+});

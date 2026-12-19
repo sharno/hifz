@@ -41,6 +41,11 @@ enum Phase {
 /// What the reciter has said of the selection, and what the page may show of it.
 #[derive(Default, PartialEq, Debug, Clone)]
 pub struct Progress {
+    /// Which take of the page this is, from 0. Tilawa numbers its verdicts per
+    /// take, so marks kept from an earlier take are keyed apart from new ones.
+    take: u32,
+    /// Words shown when an earlier take of this page ended. They stay shown.
+    kept: BTreeSet<Location>,
     /// Words said and moved past.
     recited: BTreeSet<Location>,
     saying: Option<Saying>,
@@ -49,7 +54,7 @@ pub struct Progress {
     /// Words the reciter corrected on their own.
     corrected: BTreeSet<Location>,
     pub hints: BTreeSet<Location>,
-    pub marks: BTreeMap<String, (Location, Correction)>,
+    pub marks: BTreeMap<(u32, String), (Location, Correction)>,
     pub expanded: Option<Location>,
     phase: Phase,
 }
@@ -59,9 +64,50 @@ impl Progress {
     /// in reading order: words recited after a skipped passage stay hidden. They
     /// show if the reciter stops there, and are dropped if they go back.
     pub fn shown(&self, sel: &Selection, at: Location) -> bool {
+        self.kept.contains(&at) || self.reached(sel, at)
+    }
+    /// Whether this take shows the word: the reciter said it now, not in an
+    /// earlier take.
+    pub fn reached(&self, sel: &Selection, at: Location) -> bool {
         self.said(at)
             && !self.suspected.values().any(|loc| *loc == at)
             && (self.phase == Phase::Review || self.frontier(sel).is_none_or(|end| at < end))
+    }
+    /// The take ended, and its words show as they were heard.
+    pub fn settled(&self) -> bool {
+        self.phase == Phase::Review
+    }
+    /// The progress a new take of this page starts from. What already shows
+    /// stays shown, with its marks, and the take continues with what is left.
+    /// A page with nothing left starts over.
+    pub fn resume(&self, sel: &Selection) -> Self {
+        if *self == Self::default() || self.remaining(sel).next().is_none() {
+            return Self::default();
+        }
+        Self {
+            take: self.take + 1,
+            kept: sel
+                .words
+                .iter()
+                .map(|(_, at)| *at)
+                .filter(|at| self.shown(sel, *at))
+                .collect(),
+            corrected: self.corrected.clone(),
+            hints: self.hints.clone(),
+            marks: self.marks.clone(),
+            ..Self::default()
+        }
+    }
+    /// The ayahs to listen for: from the first word left to the selection's end.
+    pub fn passage(&self, sel: &Selection) -> Passage {
+        Passage {
+            surah: sel.surah,
+            first: self
+                .remaining(sel)
+                .next()
+                .map_or(sel.first, |(_, at)| at.ayah),
+            last: sel.last,
+        }
     }
     fn said(&self, at: Location) -> bool {
         self.recited.contains(&at) || self.saying == Some(Saying::Ripe(at))
@@ -73,22 +119,22 @@ impl Progress {
         let skip = Correction::Check(Mistake::SkippedPassage);
         // The unsaid run since the last said word: its length, and whether Tilawa
         // flagged it. None until the first said word, where the reciter began.
-        let gap = sel
-            .words
-            .iter()
-            .map(|(_, at)| *at)
-            .filter(|at| *at >= sel.recall)
-            .try_fold(None, |run: Option<(usize, bool)>, at| {
-                let said = self.said(at) || self.hints.contains(&at);
-                match (said, run) {
-                    (true, Some((n, flagged))) if n >= 2 || flagged => ControlFlow::Break(at),
-                    (true, _) => ControlFlow::Continue(Some((0, false))),
-                    (false, None) => ControlFlow::Continue(None),
-                    (false, Some((n, flagged))) => {
-                        ControlFlow::Continue(Some((n + 1, flagged || self.mark(at) == Some(skip))))
+        let gap =
+            sel.words
+                .iter()
+                .map(|(_, at)| *at)
+                .try_fold(None, |run: Option<(usize, bool)>, at| {
+                    let said = self.said(at) || self.hints.contains(&at) || self.kept.contains(&at);
+                    match (said, run) {
+                        (true, Some((n, flagged))) if n >= 2 || flagged => ControlFlow::Break(at),
+                        (true, _) => ControlFlow::Continue(Some((0, false))),
+                        (false, None) => ControlFlow::Continue(None),
+                        (false, Some((n, flagged))) => ControlFlow::Continue(Some((
+                            n + 1,
+                            flagged || self.mark(at) == Some(skip),
+                        ))),
                     }
-                }
-            });
+                });
         match gap {
             ControlFlow::Break(at) => Some(at),
             ControlFlow::Continue(_) => None,
@@ -101,6 +147,7 @@ impl Progress {
                 correction.slip() == Slip::Missing
                     && *loc <= at
                     && self.recited.range(*loc..=at).next().is_none()
+                    && self.kept.range(*loc..=at).next().is_none()
             })
     }
     /// A word the reciter said right after a mistake on it.
@@ -118,7 +165,7 @@ impl Progress {
     pub fn shown_count(&self, sel: &Selection) -> usize {
         sel.words
             .iter()
-            .filter(|(_, at)| *at >= sel.recall && self.shown(sel, *at))
+            .filter(|(_, at)| self.shown(sel, *at))
             .count()
     }
     pub fn mark(&self, at: Location) -> Option<Correction> {
@@ -148,8 +195,8 @@ impl Progress {
     // Keep that word eligible even when it is already painted red.
     pub fn remaining(&self, sel: &Selection) -> impl Iterator<Item = (usize, Location)> {
         sel.words.iter().copied().filter(|(_, at)| {
-            *at >= sel.recall
-                && !self.hints.contains(at)
+            !self.hints.contains(at)
+                && !self.kept.contains(at)
                 && ((!self.said(*at) && !self.mistaken(*at))
                     || self.mark(*at).is_some_and(|c| c.slip() == Slip::Missing))
         })
@@ -170,10 +217,29 @@ impl Progress {
         self.hints.extend(revealed);
         true
     }
+    /// Whether a lock on `at` stays with the reciter: once Tilawa follows them,
+    /// it may move within the ayah they are on and the ones either side. A
+    /// farther lock is a look-alike elsewhere in the passage, so it is ignored.
+    fn near(&self, at: Location) -> bool {
+        self.saying
+            .is_none_or(|saying| saying.at().ayah.abs_diff(at.ayah) <= 1)
+    }
     // A relocation skips words: only the locked run itself counts as recited,
     // and the word it ends in is still being said.
     fn follow(&mut self, sel: &Selection, hit: &Candidate, now: Instant) {
         let Span { start, .. } = hit.span;
+        // Tilawa never takes back a pronunciation mark, so one clears when Tilawa
+        // follows the reciter onto its word again. Saying it wrong again brings
+        // a new mark. Reading on covers the words after the last one followed;
+        // a move back or a first lock covers its run.
+        let was = self.saying.map(Saying::at);
+        let reheard = |at: Location| match was {
+            Some(was) if was <= hit.word => was < at && at <= hit.word,
+            Some(_) | None => start <= at && at <= hit.word,
+        };
+        self.marks
+            .retain(|_, (at, c)| c.slip() != Slip::Sound || !reheard(*at));
+        self.expanded = self.expanded.filter(|&at| self.mistaken(at));
         // Going back into a skipped passage restarts the recitation there: what
         // was said past the skip has to be said again, in order.
         if let Some(end) = self.frontier(sel).filter(|end| start < *end) {
@@ -183,7 +249,7 @@ impl Progress {
             sel.words
                 .iter()
                 .map(|(_, loc)| *loc)
-                .filter(|loc| (start..hit.word).contains(loc) && *loc >= sel.recall),
+                .filter(|loc| (start..hit.word).contains(loc)),
         );
         self.saying = match self.saying {
             Some(saying) if saying.at() == hit.word => Some(saying),
@@ -213,7 +279,7 @@ impl Progress {
             ..
         } = verdict;
         let slip = correction.slip();
-        let ours = location >= sel.recall && sel.index(location).is_some();
+        let ours = sel.index(location).is_some();
         if matches!(state, Check::Suspected) && !due && matches!(slip, Slip::Wrong | Slip::Extra) {
             self.suspected.insert(id.clone(), location);
         } else {
@@ -222,6 +288,7 @@ impl Progress {
         if matches!(state, Check::Resolved) && ours && slip != Slip::Sound {
             self.corrected.insert(location);
         }
+        let key = (self.take, id);
         // Use Tilawa's checker threshold, never its position score. A due
         // omission remains eligible for hints while the reader catches up.
         let show = match state {
@@ -230,9 +297,9 @@ impl Progress {
             Check::Resolved | Check::Uncertain => false,
         };
         if show && ours {
-            self.marks.insert(id, (location, correction));
+            self.marks.insert(key, (location, correction));
         } else {
-            self.marks.remove(&id);
+            self.marks.remove(&key);
         }
         self.expanded = self.expanded.filter(|&at| self.mistaken(at));
     }
@@ -275,10 +342,15 @@ impl Progress {
                     withdrawn,
                 },
             ) => {
+                // Withdrawn words go first: they are where Tilawa was before it
+                // moved to where the reciter started, not where the reciter is.
+                self.recited.retain(|at| !withdrawn.contains(at));
+                self.saying = self.saying.filter(|s| !withdrawn.contains(&s.at()));
                 let place = match (state, observed.first()) {
                     (Lock::Locked, Some(hit)) if sel.index(hit.word).is_none() => {
                         Place::Elsewhere(hit.word)
                     }
+                    (Lock::Locked, Some(hit)) if !self.near(hit.word) => Place::Following,
                     (Lock::Locked, Some(hit)) => {
                         self.follow(sel, hit, now);
                         Place::Following
@@ -286,8 +358,6 @@ impl Progress {
                     (Lock::Ambiguous, _) => Place::Ambiguous,
                     (Lock::Searching, _) | (Lock::Locked, None) => Place::Finding,
                 };
-                self.recited.retain(|at| !withdrawn.contains(at));
-                self.saying = self.saying.filter(|s| !withdrawn.contains(&s.at()));
                 self.ripen(now);
                 let Take::Listening(started, _, meter) = take else {
                     return take;

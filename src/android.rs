@@ -1,6 +1,6 @@
 use crate::{
-    Host, Page, Selection, Surah, Verse,
-    practice::Event,
+    Host, Page, Surah, Verse,
+    practice::{Checks, Event, Passage},
     ui,
     update::{Declined, Installer, Package},
 };
@@ -76,15 +76,18 @@ impl Installer for Android {
 }
 
 impl crate::Microphone for Android {
-    fn begin(&self, selection: &Selection) -> Result<()> {
-        self.vm.get_env()?.call_method(
+    fn begin(&self, passage: Passage, checks: Checks) -> Result<()> {
+        let mut env = self.vm.get_env()?;
+        let checks = env.new_string(checks.name())?;
+        env.call_method(
             &self.activity,
             "begin",
-            "(III)V",
+            "(IIILjava/lang/String;)V",
             &[
-                i32::from(selection.surah.0).into(),
-                i32::from(selection.first).into(),
-                i32::from(selection.last).into(),
+                i32::from(passage.surah.0).into(),
+                i32::from(passage.first).into(),
+                i32::from(passage.last).into(),
+                JValue::Object(&checks),
             ],
         )?;
         Ok(())

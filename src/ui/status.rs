@@ -38,7 +38,7 @@ impl Reader {
     }
 
     /// Where to restart after a take with wrong or missing words.
-    pub(super) fn retry(&self) -> Option<book::Location> {
+    pub(super) fn retry(&self) -> Option<Verse> {
         if self.take != Take::Review {
             return None;
         }
@@ -48,7 +48,10 @@ impl Reader {
             .values()
             .filter(|(_, c)| matches!(c.slip(), Slip::Wrong | Slip::Missing))
             .min_by_key(|(at, _)| *at)?;
-        Some(book::Location { word: 1, ..*at })
+        Some(Verse {
+            surah: at.surah,
+            ayah: at.ayah,
+        })
     }
 
     pub(super) fn status(&self) -> (String, String, u32) {
@@ -56,7 +59,7 @@ impl Reader {
             Take::Preparing => ("Starting microphone…", "جارٍ تشغيل الميكروفون…", MUTED),
             Take::Loading => ("Loading models…", "جارٍ تحميل نماذج التلاوة…", MUTED),
             Take::Listening(_, Tracking::Waiting, _) => {
-                let ayah = self.page.selection.first;
+                let ayah = self.progress.passage(&self.page.selection).first;
                 return (
                     format!("Listening · Start at ayah {ayah}"),
                     format!("أستمع إليك · ابدأ من الآية {ayah}"),
@@ -89,30 +92,19 @@ impl Reader {
             }
             Take::Ready => match self.display {
                 Display::Read => (
-                    "Hold a word to start there",
-                    "اضغط مطوّلًا على كلمة للبدء منها",
+                    "Hold an ayah to start there",
+                    "اضغط مطوّلًا على آية للبدء منها",
                     MUTED,
                 ),
                 Display::Recall => {
                     let selection = &self.page.selection;
                     if self.progress == Progress::default() {
                         let ayah = selection.first;
-                        return if selection.given(Location {
-                            word: 1,
-                            ..selection.recall
-                        }) {
-                            (
-                                format!("Start at ayah {ayah}, then continue from memory"),
-                                format!("اقرأ أول الآية {ayah} ثم أكمل من حفظك"),
-                                PINE,
-                            )
-                        } else {
-                            (
-                                format!("Start at ayah {ayah}"),
-                                format!("ابدأ من الآية {ayah}"),
-                                PINE,
-                            )
-                        };
+                        return (
+                            format!("Start at ayah {ayah}"),
+                            format!("ابدأ من الآية {ayah}"),
+                            PINE,
+                        );
                     }
                     if let Some((_, at)) = self.progress.remaining(selection).next() {
                         return (
@@ -157,11 +149,7 @@ impl Reader {
                 }
                 let selection = &self.page.selection;
                 let count = self.progress.shown_count(selection);
-                let total = selection
-                    .words
-                    .iter()
-                    .filter(|(_, at)| *at >= selection.recall)
-                    .count();
+                let total = selection.words.len();
                 let (en, ar) = if self.take == Take::Review {
                     ("Review", "مراجعة")
                 } else {

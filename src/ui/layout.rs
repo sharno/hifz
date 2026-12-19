@@ -44,7 +44,10 @@ pub(super) fn paper(s: &Reader, width: f32, height: f32, style: PageStyle) -> El
             if let Some(line) = line_at(point.y, point.h)
                 && let Some(at) = s.page.word_at(line, x * WIDTH as f32 / w)
             {
-                s.finish(AfterStop::Restart(at));
+                s.finish(AfterStop::Restart(Verse {
+                    surah: at.surah,
+                    ayah: at.ayah,
+                }));
             }
         })
         .on_drag(move |s: &mut Reader, drag, tx| {

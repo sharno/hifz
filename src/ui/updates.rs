@@ -293,11 +293,30 @@ impl Reader {
                 }),
             }),
         );
+        let checks = choices(
+            [
+                (Checks::Words, lang.pick("Words", "الكلمات")),
+                (Checks::Letters, lang.pick("+ Letters", "+ الحروف")),
+                (Checks::Tajweed, lang.pick("+ Tajweed", "+ التجويد")),
+            ]
+            .map(|(choice, title)| Choice {
+                key: choice.name(),
+                lang: lang.code(),
+                title,
+                selected: choice == self.checks,
+                pick: Box::new(move |s: &mut Reader| {
+                    s.checks = choice;
+                    if let Err(error) = choice.save() {
+                        eprintln!("Could not save checks: {error}");
+                    }
+                }),
+            }),
+        );
         col()
             .w_full()
             .h_full()
             .center()
-            .gap(((height - 291.) / 7.).clamp(2., 18.))
+            .gap(((height - 359.) / 9.).clamp(2., 18.))
             // Takes the free space so every control sits within thumb reach.
             .child(el().grow(1.))
             .child(label(lang.pick("Settings", "الإعدادات"), 20., 600., PINE))
@@ -309,6 +328,13 @@ impl Reader {
                 MUTED,
             ))
             .child(styles)
+            .child(label(
+                lang.pick("Check recitation for", "تصحيح التلاوة"),
+                14.,
+                500.,
+                MUTED,
+            ))
+            .child(checks)
             .child(label(
                 format!("{}  {CURRENT}", lang.pick("Hifz", "حفظ")),
                 16.,

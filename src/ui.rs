@@ -14,7 +14,7 @@ mod swipe;
 use swipe::Swipe;
 mod updates;
 use anyhow::{Context, Result};
-use book::{Chapter, Location, Page, Section, Surah, Verse, glyphs::Glyphs};
+use book::{Chapter, Page, Section, Surah, Verse, glyphs::Glyphs};
 pub use layout::view;
 use layout::*;
 use picker::{Tab, picker};
@@ -22,6 +22,7 @@ use rune::{
     App, AppSpec, Color, Cx, El, Key, KeyEvent, Phase, ScrollSpec, SurfaceFit, TextEdit, TextStyle,
     Tx, col, el, row, text,
 };
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Screen {
@@ -41,6 +42,12 @@ impl Screen {
     }
 }
 
+/// A page's practice, kept while the reader is on another page.
+struct Kept {
+    start: Verse,
+    progress: Progress,
+}
+
 pub struct Reader {
     host: Box<dyn Host>,
     /// The shared part of the glyph archive, read once.
@@ -58,6 +65,10 @@ pub struct Reader {
     query: TextEdit,
     take: Take,
     progress: Progress,
+    /// The practice on pages other than the open one, since the app started.
+    /// Turning back to a page shows what was revealed and marked there.
+    sessions: BTreeMap<Page, Kept>,
+    checks: Checks,
     display: Display,
     updates: updates::Updates,
 }
@@ -66,7 +77,7 @@ impl Reader {
     #[cfg(test)]
     fn new(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<Self> {
         let app = App::new(AppSpec::without_init("Hifz", (390., 844.), view));
-        Self::load(host, page, verse, &app, None, None)
+        Self::load(host, page, verse, &app, None, None, Checks::DEFAULT)
     }
 
     fn load(
@@ -76,6 +87,7 @@ impl Reader {
         _app: &App<Self>,
         language: Option<Language>,
         page_style: Option<PageStyle>,
+        checks: Checks,
     ) -> Result<Self> {
         let chapters = serde_json::from_slice(&host.read("chapters.json")?)?;
         let glyphs = Glyphs::open(&host.read("glyphs/shared.bin")?)?;
@@ -103,6 +115,8 @@ impl Reader {
             query: TextEdit::new(""),
             take: Take::Ready,
             progress: Progress::default(),
+            sessions: BTreeMap::new(),
+            checks,
             display: Display::Read,
             updates: updates::Updates::new(_app.handle()),
         })
@@ -140,13 +154,32 @@ impl Reader {
             return;
         }
         self.resume();
-        match self.replace_sheet(page, verse) {
-            Ok(()) => {
-                self.progress = Progress::default();
-                self.take = Take::Ready;
-                self.save();
-            }
-            Err(_) => self.take = Take::Failed,
+        let left = std::mem::take(&mut self.progress);
+        if left != Progress::default() {
+            let start = self.page.selection.verse();
+            self.sessions.insert(
+                self.page.number,
+                Kept {
+                    start,
+                    progress: left,
+                },
+            );
+        }
+        let opened = self.replace_sheet(page, verse);
+        // Whichever page is open now gets its practice back, unless the reader
+        // picked a verse on it to start over at.
+        self.progress = self
+            .sessions
+            .remove(&self.page.number)
+            .filter(|_| opened.is_err() || verse.is_none())
+            .map_or_else(Progress::default, |kept| kept.progress);
+        self.take = match opened {
+            Err(_) => Take::Failed,
+            Ok(()) if self.progress.settled() => Take::Review,
+            Ok(()) => Take::Ready,
+        };
+        if opened.is_ok() {
+            self.save();
         }
     }
     fn save(&mut self) {
@@ -208,14 +241,22 @@ impl Reader {
             // Ending a take settles the last word and reveals the review marks.
             AfterStop::Review => self.redraw(),
             AfterStop::Turn(page) => self.open(page, None),
+            // Listening goes on, unless the page has nothing left to recite.
             AfterStop::Continue(page) => {
                 self.open(page, None);
-                if self.take == Take::Ready && self.page.number == page {
+                if matches!(self.take, Take::Ready | Take::Review)
+                    && self.page.number == page
+                    && self
+                        .progress
+                        .remaining(&self.page.selection)
+                        .next()
+                        .is_some()
+                {
                     self.recite();
                 }
             }
-            AfterStop::Restart(at) => {
-                self.page.select(at);
+            AfterStop::Restart(start) => {
+                self.page.select(start);
                 self.take = Take::Ready;
                 self.display = Display::Recall;
                 self.progress = Progress::default();
@@ -227,7 +268,7 @@ impl Reader {
     fn recite(&mut self) {
         let Some(mic) = self.host.microphone() else {
             self.display = Display::Recall;
-            self.progress = Progress::default();
+            self.progress = self.progress.resume(&self.page.selection);
             self.redraw();
             return;
         };
@@ -236,8 +277,9 @@ impl Reader {
             Take::Finishing(_) => {}
             Take::Ready | Take::Denied | Take::Failed | Take::Review => {
                 self.display = Display::Recall;
-                self.progress = Progress::default();
-                self.take = if mic.begin(&self.page.selection).is_ok() {
+                self.progress = self.progress.resume(&self.page.selection);
+                let passage = self.progress.passage(&self.page.selection);
+                self.take = if mic.begin(passage, self.checks).is_ok() {
                     Take::Preparing
                 } else {
                     Take::Failed
@@ -260,12 +302,12 @@ impl Reader {
             self.after_stop(action);
         } else if self.progress != before {
             self.redraw();
-            // A page turns once its last word shows, mistakes or not.
+            // A page turns once this take reaches its last word, mistakes or not.
             if matches!(self.take, Take::Listening(..))
                 && self
                     .page
                     .last_word()
-                    .is_some_and(|at| self.progress.shown(&self.page.selection, at))
+                    .is_some_and(|at| self.progress.reached(&self.page.selection, at))
             {
                 self.turn(Page(self.page.number.0 + 1));
             }
@@ -315,6 +357,7 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
         &app,
         Language::saved(),
         PageStyle::saved(),
+        Checks::saved(),
     )
     .context("opening the Mushaf")?;
     state.check_for_updates();

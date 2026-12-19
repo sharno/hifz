@@ -4,7 +4,7 @@ pub mod ui;
 pub mod update;
 use anyhow::Result;
 use book::{Page, Surah, Verse};
-use practice::Selection;
+use practice::{Checks, Passage};
 
 pub trait Host {
     fn read(&self, path: &str) -> Result<Vec<u8>>;
@@ -15,7 +15,7 @@ pub trait Host {
 }
 
 pub trait Microphone {
-    fn begin(&self, selection: &Selection) -> Result<()>;
+    fn begin(&self, passage: Passage, checks: Checks) -> Result<()>;
     fn stop(&self) -> Result<()>;
 }
 

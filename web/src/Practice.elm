@@ -13,7 +13,6 @@ module Practice exposing
     , details
     , emptyProgress
     , following
-    , given
     , inSelection
     , inspect
     , mark
@@ -21,12 +20,17 @@ module Practice exposing
     , missing
     , mistaken
     , newSelection
+    , passage
+    , reached
     , receive
     , remaining
+    , resume
     , reveal
     , selectFrom
+    , settled
     , shown
     , shownCount
+    , startWord
     )
 
 {-| A recitation take: its lifecycle and what the reader has revealed. The
@@ -43,6 +47,10 @@ import Tilawa exposing (Check(..), Correction(..), Event, Lock(..), Mistake(..),
 -- SELECTION
 
 
+{-| The ayahs of one surah on a page that a take recites, from where the
+reader starts to the page's end. A take always starts at an ayah's first word:
+Tilawa is told where an ayah starts, and the page shows the same start.
+-}
 type alias Selection =
     { surah : Int
     , first : Int
@@ -51,35 +59,39 @@ type alias Selection =
     -- (line, word) in reading order.
     , words : List ( Int, Location )
     , members : Set Key
-
-    -- The first word recited from memory. Tilawa can only be told where an
-    -- ayah starts, so a restart inside an ayah keeps its earlier words on the
-    -- page as a read-in. Reading them aloud lets Tilawa find the reciter at once.
-    , recall : Location
     }
 
 
-selectFrom : List ( Int, Location ) -> Location -> Maybe Selection
-selectFrom all recall =
-    let
-        opening =
-            key { recall | word = 1 }
+type alias Verse =
+    { surah : Int, ayah : Int }
 
+
+{-| The selection from `from` to the page's end.
+-}
+selectFrom : List ( Int, Location ) -> Verse -> Maybe Selection
+selectFrom all from =
+    let
         words =
-            List.filter (\( _, at ) -> at.surah == recall.surah && key at >= opening) all
+            List.filter (\( _, at ) -> at.surah == from.surah && at.ayah >= from.ayah) all
     in
     Maybe.map2
         (\( _, first ) ( _, last ) ->
-            { surah = recall.surah
+            { surah = from.surah
             , first = first.ayah
             , last = last.ayah
             , words = words
             , members = Set.fromList (List.map (Tuple.second >> key) words)
-            , recall = recall
             }
         )
         (List.head words)
         (List.head (List.reverse words))
+
+
+{-| Where the selection starts: the first word recited from memory.
+-}
+startWord : Selection -> Maybe Location
+startWord sel =
+    List.head sel.words |> Maybe.map Tuple.second
 
 
 {-| Start at the preferred ayah when the page has it, otherwise at the
@@ -110,25 +122,13 @@ newSelection words preferred =
                     verse =
                         Maybe.withDefault { surah = firstWord.surah, ayah = 1 } start
                 in
-                selectFrom words { surah = verse.surah, ayah = verse.ayah, word = 1 }
+                selectFrom words verse
             )
 
 
 inSelection : Selection -> Location -> Bool
 inSelection sel at =
     Set.member (key at) sel.members
-
-
-{-| A read-in word: shown from the start, never hidden or hinted.
--}
-given : Selection -> Location -> Bool
-given sel at =
-    key at < key sel.recall && inSelection sel at
-
-
-fromRecall : Selection -> List ( Int, Location )
-fromRecall sel =
-    List.filter (\( _, at ) -> key at >= key sel.recall) sel.words
 
 
 
@@ -151,7 +151,8 @@ type AfterStop
     | Turn Int
       -- Turned while listening: open the page and keep listening there.
     | Continue Int
-    | Restart Location
+      -- Start over at this ayah.
+    | Restart { surah : Int, ayah : Int }
 
 
 type Tracking
@@ -299,8 +300,15 @@ sayingAt saying =
 {-| What the reciter has said of the selection, and what the page may show of it.
 -}
 type alias Progress =
-    { -- Words said and moved past.
-      recited : Set Key
+    { -- Which take of the page this is, from 0. Tilawa numbers its verdicts
+      -- per take, so marks kept from an earlier take are keyed apart from new ones.
+      take : Int
+
+    -- Words shown when an earlier take of this page ended. They stay shown.
+    , kept : Set Key
+
+    -- Words said and moved past.
+    , recited : Set Key
     , saying : Maybe Saying
 
     -- Open wrong- and extra-word suspicions. Their words wait for Tilawa's verdict.
@@ -309,7 +317,7 @@ type alias Progress =
     -- Words the reciter corrected on their own.
     , corrected : Set Key
     , hints : Set Key
-    , marks : Dict String ( Location, Correction )
+    , marks : Dict ( Int, String ) ( Location, Correction )
     , expanded : Maybe Location
     , phase : Phase
     }
@@ -317,7 +325,9 @@ type alias Progress =
 
 emptyProgress : Progress
 emptyProgress =
-    { recited = Set.empty
+    { take = 0
+    , kept = Set.empty
+    , recited = Set.empty
     , saying = Nothing
     , suspected = Dict.empty
     , corrected = Set.empty
@@ -334,6 +344,14 @@ show if the reciter stops there, and are dropped if they go back.
 -}
 shown : Selection -> Progress -> Location -> Bool
 shown sel p at =
+    Set.member (key at) p.kept || reached sel p at
+
+
+{-| Whether this take shows the word: the reciter said it now, not in an
+earlier take.
+-}
+reached : Selection -> Progress -> Location -> Bool
+reached sel p at =
     said p at
         && not (List.member at (Dict.values p.suspected))
         && (p.phase
@@ -353,6 +371,50 @@ said p at =
     Set.member (key at) p.recited || p.saying == Just (Ripe at)
 
 
+{-| The take ended, and its words show as they were heard.
+-}
+settled : Progress -> Bool
+settled p =
+    p.phase == Settled
+
+
+{-| The progress a new take of this page starts from. What already shows
+stays shown, with its marks, and the take continues with what is left. A page
+with nothing left starts over.
+-}
+resume : Selection -> Progress -> Progress
+resume sel p =
+    if p == emptyProgress || List.isEmpty (remaining sel p) then
+        emptyProgress
+
+    else
+        { emptyProgress
+            | take = p.take + 1
+            , kept =
+                sel.words
+                    |> List.filter (\( _, at ) -> shown sel p at)
+                    |> List.map (Tuple.second >> key)
+                    |> Set.fromList
+            , corrected = p.corrected
+            , hints = p.hints
+            , marks = p.marks
+        }
+
+
+{-| The ayahs to listen for: from the first word left to the selection's end.
+-}
+passage : Selection -> Progress -> { surah : Int, first : Int, last : Int }
+passage sel p =
+    { surah = sel.surah
+    , first =
+        remaining sel p
+            |> List.head
+            |> Maybe.map (\( _, at ) -> at.ayah)
+            |> Maybe.withDefault sel.first
+    , last = sel.last
+    }
+
+
 {-| The first recited word after a skip, if any. A skip is a run of two or more
 unsaid words, or one Tilawa reported. Tilawa takes a few words to report
 one, and a single missed word is outlined instead of holding the page.
@@ -360,8 +422,8 @@ one, and a single missed word is outlined instead of holding the page.
 frontier : Selection -> Progress -> Maybe Location
 frontier sel p =
     let
-        reached at =
-            said p at || Set.member (key at) p.hints
+        heard at =
+            said p at || Set.member (key at) p.hints || Set.member (key at) p.kept
 
         -- The unsaid run since the last said word: its length, and whether Tilawa
         -- flagged it. Nothing until the first said word, where the reciter began.
@@ -371,7 +433,7 @@ frontier sel p =
                     Nothing
 
                 ( _, at ) :: rest ->
-                    case ( reached at, run ) of
+                    case ( heard at, run ) of
                         ( True, Just ( n, flagged ) ) ->
                             if n >= 2 || flagged then
                                 Just at
@@ -388,7 +450,7 @@ frontier sel p =
                         ( False, Just ( n, flagged ) ) ->
                             go (Just ( n + 1, flagged || mark p at == Just (Flagged SkippedPassage) )) rest
     in
-    go Nothing (fromRecall sel)
+    go Nothing sel.words
 
 
 {-| A word inside an omission or skipped passage, up to where the reciter resumed.
@@ -397,7 +459,7 @@ missing : Progress -> Location -> Bool
 missing p at =
     let
         resumed from =
-            Set.toList p.recited |> List.any (\k -> k >= key from && k <= key at)
+            Set.toList (Set.union p.recited p.kept) |> List.any (\k -> k >= key from && k <= key at)
     in
     not (Set.member (key at) p.hints)
         && List.any
@@ -427,7 +489,7 @@ following p =
 
 shownCount : Selection -> Progress -> Int
 shownCount sel p =
-    fromRecall sel |> List.filter (\( _, at ) -> shown sel p at) |> List.length
+    sel.words |> List.filter (\( _, at ) -> shown sel p at) |> List.length
 
 
 mark : Progress -> Location -> Maybe Correction
@@ -498,10 +560,11 @@ lock on its first word, so a missing word stays eligible even when recited.
 -}
 remaining : Selection -> Progress -> List ( Int, Location )
 remaining sel p =
-    fromRecall sel
+    sel.words
         |> List.filter
             (\( _, at ) ->
                 not (Set.member (key at) p.hints)
+                    && not (Set.member (key at) p.kept)
                     && ((not (said p at) && not (mistaken p at))
                             || (Maybe.map Tilawa.slip (mark p at) == Just Missing)
                        )
@@ -556,11 +619,38 @@ follow sel now hit p =
         run =
             sel.words
                 |> List.map (Tuple.second >> key)
-                |> List.filter (\k -> k >= key hit.spanStart && k < key hit.word && k >= key sel.recall)
+                |> List.filter (\k -> k >= key hit.spanStart && k < key hit.word)
+
+        -- Tilawa never takes back a pronunciation mark, so one clears when
+        -- Tilawa follows the reciter onto its word again. Saying it wrong again
+        -- brings a new mark. Reading on covers the words after the last one
+        -- followed; a move back or a first lock covers its run.
+        readingOn =
+            p.saying
+                |> Maybe.map sayingAt
+                |> Maybe.andThen
+                    (\was ->
+                        if key was <= key hit.word then
+                            Just was
+
+                        else
+                            Nothing
+                    )
+
+        reheard at =
+            case readingOn of
+                Just was ->
+                    key was < key at && key at <= key hit.word
+
+                Nothing ->
+                    key hit.spanStart <= key at && key at <= key hit.word
+
+        unmarked =
+            { p | marks = Dict.filter (\_ ( at, c ) -> Tilawa.slip c /= Sound || not (reheard at)) p.marks }
 
         -- Going back into a skipped passage restarts the recitation there: what
         -- was said past the skip has to be said again, in order.
-        kept =
+        stillRecited =
             case frontier sel p of
                 Just end ->
                     if key hit.spanStart < key end then
@@ -572,8 +662,18 @@ follow sel now hit p =
                 Nothing ->
                     p.recited
     in
-    { p
-        | recited = Set.union kept (Set.fromList run)
+    { unmarked
+        | recited = Set.union stillRecited (Set.fromList run)
+        , expanded =
+            unmarked.expanded
+                |> Maybe.andThen
+                    (\at ->
+                        if mistaken unmarked at then
+                            Just at
+
+                        else
+                            Nothing
+                    )
         , saying =
             case p.saying of
                 Just saying ->
@@ -631,7 +731,7 @@ check sel verdict p =
             Tilawa.slip c
 
         ours =
-            key verdict.location >= key sel.recall && inSelection sel verdict.location
+            inSelection sel verdict.location
 
         doubted =
             verdict.state == Suspected && not verdict.due && (kind == Wrong || kind == Extra)
@@ -654,10 +754,10 @@ check sel verdict p =
 
         marks =
             if visible && ours then
-                Dict.insert verdict.id ( verdict.location, c ) p.marks
+                Dict.insert ( p.take, verdict.id ) ( verdict.location, c ) p.marks
 
             else
-                Dict.remove verdict.id p.marks
+                Dict.remove ( p.take, verdict.id ) p.marks
 
         next =
             { p
@@ -731,16 +831,18 @@ receive sel now event ( take, p ) =
 
         ( Listening started _ meter, Tilawa.Position position ) ->
             let
+                -- Withdrawn words go first: they are where Tilawa was before it
+                -- moved to where the reciter started, not where the reciter is.
                 ( place, followed ) =
-                    locate sel now position p
+                    locate sel now position (withdraw position.withdrawn p)
 
                 delay =
                     max 0 (now - started - position.audioMs)
             in
-            ( Listening started (Update place delay) meter, withdraw position.withdrawn followed |> ripen now )
+            ( Listening started (Update place delay) meter, ripen now followed )
 
         ( Finishing _, Tilawa.Position position ) ->
-            ( take, withdraw position.withdrawn (Tuple.second (locate sel now position p)) |> ripen now )
+            ( take, Tuple.second (locate sel now position (withdraw position.withdrawn p)) |> ripen now )
 
         ( Listening _ _ _, Tilawa.Checker verdict ) ->
             ( take, check sel verdict p )
@@ -772,11 +874,14 @@ locate : Selection -> Float -> { a | state : Lock, observed : List Tilawa.Candid
 locate sel now { state, observed } p =
     case ( state, observed ) of
         ( Locked, hit :: _ ) ->
-            if inSelection sel hit.word then
+            if not (inSelection sel hit.word) then
+                ( Elsewhere hit.word, p )
+
+            else if near p hit.word then
                 ( Following, follow sel now hit p )
 
             else
-                ( Elsewhere hit.word, p )
+                ( Following, p )
 
         ( Locked, [] ) ->
             ( Finding, p )
@@ -786,6 +891,20 @@ locate sel now { state, observed } p =
 
         ( Searching, _ ) ->
             ( Finding, p )
+
+
+{-| Whether a lock on `at` stays with the reciter: once Tilawa follows them,
+it may move within the ayah they are on and the ones either side. A farther
+lock is a look-alike elsewhere in the passage, so it is ignored.
+-}
+near : Progress -> Location -> Bool
+near p at =
+    case p.saying of
+        Just saying ->
+            abs ((sayingAt saying).ayah - at.ayah) <= 1
+
+        Nothing ->
+            True
 
 
 withdraw : List Location -> Progress -> Progress

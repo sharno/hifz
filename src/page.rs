@@ -236,9 +236,9 @@ impl Sheet {
             })
     }
 
-    pub fn select(&mut self, at: Location) {
+    pub fn select(&mut self, start: book::Verse) {
         if let Some(selection) =
-            Selection::from_word(words(self.rows.iter().map(|row| &row.content)), at)
+            Selection::from_verse(words(self.rows.iter().map(|row| &row.content)), start)
         {
             self.selection = selection;
         }

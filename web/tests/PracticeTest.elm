@@ -31,8 +31,23 @@ selection =
     , last = 2
     , words = words
     , members = Set.fromList (List.map (Tuple.second >> Book.key) words)
-    , recall = at 1
     }
+
+
+word2 : Int -> Int -> Location
+word2 ayah word =
+    { surah = 2, ayah = ayah, word = word }
+
+
+{-| Ayahs 1 to 4 of al-Baqarah, two words each, one line per ayah.
+-}
+ayahs : Selection
+ayahs =
+    let
+        words =
+            List.concatMap (\ayah -> List.map (\w -> ( ayah, word2 ayah w )) [ 1, 2 ]) (List.range 1 4)
+    in
+    Practice.selectFrom words { surah = 2, ayah = 1 } |> Maybe.withDefault selection
 
 
 listening : Take
@@ -284,25 +299,102 @@ suite =
                             , \_ -> Expect.equal (Just ( 7, word 4 3 )) (List.head (Practice.remaining s (hint s HintLine lines)))
                             ]
                             ()
-        , test "restart clips ayah spans and ignores earlier marks" <|
+        , test "a selection ignores marks before its ayah" <|
             \_ ->
-                case Practice.selectFrom selection.words (at 3) of
+                case Practice.selectFrom ayahs.words { surah = 2, ayah = 2 } of
                     Nothing ->
-                        Expect.fail "restart"
+                        Expect.fail "selection"
 
                     Just sel ->
                         let
                             p =
-                                run sel [ position "locked" [], checker "before" "confirmed" False (at 1) ] Practice.emptyProgress
+                                run sel [ checker "before" "confirmed" False (word2 1 2) ] Practice.emptyProgress
                         in
                         Expect.all
-                            [ \_ -> Expect.equal ( 2, at 3 ) ( sel.first, sel.recall )
-                            , \_ -> Expect.equal [ True, True, False ] (List.map (at >> Practice.given sel) [ 1, 2, 3 ])
-                            , \_ -> Expect.equal [] (shown sel p)
+                            [ \_ -> Expect.equal ( 2, Just (word2 2 1) ) ( sel.first, Practice.startWord sel )
                             , \_ -> Expect.equal [] (Practice.marked p)
-                            , \_ -> Expect.equal (Just ( 0, at 3 )) (List.head (Practice.remaining sel p))
+                            , \_ -> Expect.equal (Just ( 2, word2 2 1 )) (List.head (Practice.remaining sel p))
                             ]
                             ()
+        , test "once following, a lock two ayahs away is ignored" <|
+            \_ ->
+                let
+                    step event p =
+                        Practice.receive ayahs 0 event ( listening, p )
+
+                    following =
+                        Listening 0 (Update Following 0) Starting
+
+                    first =
+                        step (locked (word2 3 1) (word2 3 2)) Practice.emptyProgress
+
+                    onFirst =
+                        run ayahs [ locked (word2 1 1) (word2 1 2) ] Practice.emptyProgress
+
+                    away =
+                        step (locked (word2 3 1) (word2 3 2)) onFirst
+
+                    next =
+                        run ayahs [ locked (word2 2 1) (word2 2 2) ] (Tuple.second away)
+
+                    back =
+                        run ayahs [ locked (word2 1 1) (word2 1 1) ] next
+                in
+                Expect.all
+                    [ \_ -> Expect.equal ( following, Just (word2 3 2) ) (Tuple.mapSecond Practice.following first)
+                    , \_ -> Expect.equal ( following, Just (word2 1 2) ) (Tuple.mapSecond Practice.following away)
+                    , \_ -> Expect.equal (Just (word2 2 2)) (Practice.following next)
+                    , \_ -> Expect.equal (Just (word2 1 1)) (Practice.following back)
+                    ]
+                    ()
+        , test "a pronunciation mark clears when the reciter says the word again" <|
+            \_ ->
+                let
+                    marked =
+                        run selection
+                            [ locked (at 1) (at 2)
+                            , locked (at 1) (at 3)
+                            , verdict "ghunna" Confirmed Ghunna (at 2) False
+                            , verdict "wrong" Confirmed WrongWord (at 3) False
+                            , locked (at 1) (at 4)
+                            ]
+                            Practice.emptyProgress
+
+                    back =
+                        run selection [ locked (at 1) (at 2) ] marked
+
+                    again =
+                        run selection [ verdict "again" Confirmed Ghunna (at 2) False ] back
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (Practice.mistaken marked (at 2))
+                    , \_ -> Expect.equal ( False, True ) ( Practice.mistaken back (at 2), Practice.mistaken back (at 3) )
+                    , \_ -> Expect.equal True (Practice.mistaken again (at 2))
+                    ]
+                    ()
+        , test "a new take keeps what shows and continues with what is left" <|
+            \_ ->
+                let
+                    p =
+                        run ayahs [ locked (word2 1 1) (word2 2 1), checker "m#1" "confirmed" False (word2 1 2), Tilawa.Finished ] Practice.emptyProgress
+
+                    next =
+                        Practice.resume ayahs p
+
+                    marked =
+                        run ayahs [ checker "m#1" "confirmed" False (word2 2 2) ] next
+
+                    done =
+                        run ayahs [ locked (word2 1 1) (word2 4 2), Tilawa.Finished ] Practice.emptyProgress
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (shown ayahs p) (shown ayahs next)
+                    , \_ -> Expect.equal ( False, False ) ( Practice.reached ayahs next (word2 2 1), Practice.settled next )
+                    , \_ -> Expect.equal 2 (Practice.passage ayahs next).first
+                    , \_ -> Expect.equal ( True, True ) ( Practice.mistaken marked (word2 1 2), Practice.mistaken marked (word2 2 2) )
+                    , \_ -> Expect.equal Practice.emptyProgress (Practice.resume ayahs done)
+                    ]
+                    ()
         , test "resolving an omission restores the next hint" <|
             \_ ->
                 let

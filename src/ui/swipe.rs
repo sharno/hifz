@@ -38,16 +38,27 @@ impl Reader {
             let previous = std::mem::replace(&mut self.page, *next);
             self.swipe = Swipe::Turning(Box::new(previous));
         } else {
-            self.page = Sheet::load(
-                self.host.as_ref(),
-                &self.glyphs,
-                &self.decor,
-                page,
-                verse,
-                self.display,
-            )?;
+            self.page = self.load_sheet(page, verse)?;
         }
         Ok(())
+    }
+
+    /// A page as the reader left it, with its kept selection and practice. A
+    /// verse to start at opens it fresh.
+    fn load_sheet(&self, page: Page, verse: Option<Verse>) -> Result<Sheet> {
+        let kept = verse.is_none().then(|| self.sessions.get(&page)).flatten();
+        let mut sheet = Sheet::load(
+            self.host.as_ref(),
+            &self.glyphs,
+            &self.decor,
+            page,
+            verse.or(kept.map(|kept| kept.start)),
+            self.display,
+        )?;
+        if let Some(kept) = kept {
+            sheet.paint(&kept.progress, self.display)?;
+        }
+        Ok(sheet)
     }
 
     pub(super) fn page_gesture(&mut self, drag: &Drag, tx: &mut Tx) -> Gesture {
@@ -88,14 +99,7 @@ impl Reader {
     }
 
     fn preview(&self, page: Page, dx: f32) -> Swipe {
-        match Sheet::load(
-            self.host.as_ref(),
-            &self.glyphs,
-            &self.decor,
-            page,
-            None,
-            self.display,
-        ) {
+        match self.load_sheet(page, None) {
             Ok(next) => Swipe::Dragging {
                 dx,
                 next: Box::new(next),

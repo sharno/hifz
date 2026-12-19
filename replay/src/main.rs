@@ -4,7 +4,7 @@
 //!
 //! cargo run --release -p replay -- build/replay build/generated/clip/yasin.wav lite full
 use anyhow::{Context, Result, ensure};
-use book::{Location, Surah};
+use book::{Location, Surah, Verse};
 use hifz::practice::{Event, Lock, Meter, Place, Progress, Selection, Take, Tracking};
 mod engine;
 
@@ -45,64 +45,59 @@ const fn word(ayah: u16, word: u16) -> Location {
     }
 }
 
-/// How the reader enters the passage: where Hifz's selection starts, and which
-/// audio blocks the reciter actually says.
+/// How the reader enters the passage: the ayah Hifz's selection starts at, and
+/// which audio blocks the reciter actually says.
 struct Scenario {
     name: &'static str,
-    start: Location,
+    start: Verse,
     /// The reciter begins just before this word (its onset in the clean take).
     from: Option<Location>,
     /// Blocks removed from the clip, as a reciter skipping them.
     cut: Option<(usize, usize)>,
 }
 
-const SCENARIOS: [Scenario; 8] = [
+const fn ayah(ayah: u16) -> Verse {
+    Verse {
+        surah: Surah(36),
+        ayah,
+    }
+}
+
+const SCENARIOS: [Scenario; 6] = [
     Scenario {
         name: "clean from 36:1",
-        start: word(1, 1),
+        start: ayah(1),
         from: None,
         cut: None,
     },
     Scenario {
         name: "skips ayah 3",
-        start: word(1, 1),
+        start: ayah(1),
         from: None,
         cut: Some((98, 159)),
     },
     Scenario {
         name: "starts at marked 36:4",
-        start: word(4, 1),
+        start: ayah(4),
         from: Some(word(4, 1)),
         cut: None,
     },
     Scenario {
         name: "marked 36:1, says 36:4",
-        start: word(1, 1),
+        start: ayah(1),
         from: Some(word(4, 1)),
         cut: None,
     },
     Scenario {
-        name: "restart mid-ayah 36:3:2",
-        start: word(3, 2),
+        name: "marked 36:3, says from 36:3:2",
+        start: ayah(3),
         from: Some(word(3, 2)),
         cut: None,
     },
     Scenario {
-        name: "restart mid-ayah 36:5:2",
-        start: word(5, 2),
+        name: "marked 36:5, says from 36:5:2",
+        start: ayah(5),
         from: Some(word(5, 2)),
-        cut: None,
-    },
-    Scenario {
-        name: "restart 36:3:2, reads in",
-        start: word(3, 2),
-        from: Some(word(3, 1)),
-        cut: None,
-    },
-    Scenario {
-        name: "restart 36:5:2, reads in",
-        start: word(5, 2),
-        from: Some(word(5, 1)),
         cut: None,
     },
 ];
@@ -261,7 +256,7 @@ fn recited(words: &[Location], blocks: &[&[f32]], scenario: &Scenario, onsets: &
     let kept = kept(blocks, scenario, Some(onsets));
     words
         .iter()
-        .filter(|w| **w >= scenario.start)
+        .filter(|w| w.ayah >= scenario.start.ayah)
         .filter(|w| onsets.get(w).is_some_and(|&ms| kept_at(&kept, ms)))
         .count()
 }
@@ -273,8 +268,8 @@ fn run(
     scenario: &Scenario,
     onsets: Option<&Onsets>,
 ) -> Result<Report> {
-    let selection =
-        Selection::from_word(words.iter().map(|&w| (0, w)), scenario.start).context("selection")?;
+    let selection = Selection::from_verse(words.iter().map(|&w| (0, w)), scenario.start)
+        .context("selection")?;
     let kept = kept(blocks, scenario, onsets);
     let passage = Passage {
         surah: 36,

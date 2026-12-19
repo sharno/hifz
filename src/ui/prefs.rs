@@ -54,3 +54,18 @@ impl PageStyle {
         save("page-style", self.code())
     }
 }
+
+impl crate::practice::Checks {
+    /// Words and letters: tajweed marks are for reciters who ask for them.
+    pub(super) const DEFAULT: Self = Self::Letters;
+
+    pub(super) fn saved() -> Self {
+        load("checks")
+            .and_then(|name| Self::parse(&name))
+            .unwrap_or(Self::DEFAULT)
+    }
+
+    pub(super) fn save(self) -> Result<()> {
+        save("checks", self.name())
+    }
+}

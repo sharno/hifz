@@ -4,6 +4,7 @@ import { offlineControls, worker } from "./offline";
 import { installer, offer, route, type Installer, type Offer } from "./install";
 import { offline } from "./cache";
 import { language, local } from "./language";
+import { pronunciation, savedChecks } from "./checks";
 import { savedPageStyle } from "./page-style";
 import { titles } from "./titles";
 import { Glyphs } from "./glyphs";
@@ -317,7 +318,7 @@ function recitation(ports: Ports, engine: ReturnType<typeof recitationFiles>) {
         lifecycle("starting");
       }
       if (signal.aborted) return;
-      const session = tilawa.startMemorization(passage, {confirm: {after: "next-word"}, pronunciation: true});
+      const session = tilawa.startMemorization(passage, {confirm: {after: "next-word"}, pronunciation: pronunciation(savedChecks())});
       try {
         session.subscribe(event => send(event));
         // Average five 20 ms power readings before updating the meter.

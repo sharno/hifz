@@ -8,11 +8,24 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-val practicePolicy =
-    SessionPolicy(
-        pronunciation = SessionPolicy.Pronunciation.All,
-        confirm = SessionPolicy.Confirm.AfterNextWord,
-    )
+/** What a take marks besides wrong, missing and added words. The names match Rust's `Checks`. */
+enum class Checks(val pronunciation: SessionPolicy.Pronunciation?) {
+    Words(null),
+    Letters(
+        SessionPolicy.Pronunciation.Only(
+            listOf(
+                "short_vowel", "long_vowel", "vowel_length", "missing_shadda",
+                "consonant_h_ha", "consonant_ain_hamza", "consonant_sad_sin", "consonant_dad_dal",
+                "consonant_ta_ta", "consonant_qaf_kaf", "consonant_dhal_zay", "consonant_tha_sin",
+                "consonant_zha_dhal", "consonant_kha_ha", "consonant_shin_sin",
+            ),
+        ),
+    ),
+    Tajweed(SessionPolicy.Pronunciation.All),
+}
+
+fun practicePolicy(checks: Checks) =
+    SessionPolicy(pronunciation = checks.pronunciation, confirm = SessionPolicy.Confirm.AfterNextWord)
 
 suspend fun loadEngine(context: Context): Tilawa {
     // Seed the SDK's versioned cache from the checksum-pinned APK. Use a sibling

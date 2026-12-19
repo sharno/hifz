@@ -56,9 +56,9 @@
   #install{background:#e5ede6;color:#10594d;margin-top:10px}
   html[lang=en] span[lang=ar], html[lang=ar] span[lang=en]{display:none}
   #language{color:#10594d;background:#e5ede6;margin-top:14px}
-  #page-style{display:flex;gap:6px;margin-top:8px}
-  #page-style button{flex:1;color:#10594d;background:#e5ede6}
-  #page-style button[aria-pressed="true"]{color:#fff;background:#10594d}
+  #page-style,#checks{display:flex;gap:6px;margin-top:8px}
+  #page-style button,#checks button{flex:1;color:#10594d;background:#e5ede6}
+  #page-style button[aria-pressed="true"],#checks button[aria-pressed="true"]{color:#fff;background:#10594d}
   .sheet .running{font-family:system-ui,sans-serif;font-weight:500}
   #transfer{direction:ltr}
   /* A bottom sheet keeps every control within thumb reach. */
@@ -168,6 +168,8 @@
   <button id="language"></button>
   <h3 id="page-style-title"><span lang="en">Page style</span><span lang="ar">شكل الصفحة</span></h3>
   <div id="page-style" role="group" aria-labelledby="page-style-title"><button id="page-full"></button><button id="page-compact"></button></div>
+  <h3 id="checks-title"><span lang="en">Check recitation for</span><span lang="ar">تصحيح التلاوة</span></h3>
+  <div id="checks" role="group" aria-labelledby="checks-title"><button id="checks-words"></button><button id="checks-letters"></button><button id="checks-tajweed"></button></div>
   <h3 id="version"><span lang="en">Hifz</span><span lang="ar">حفظ</span> <bdi></bdi></h3>
   <p id="update-status" role="status"></p>
   <button id="update" disabled></button>

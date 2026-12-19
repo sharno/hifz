@@ -11,8 +11,6 @@ enum Style {
     OutsideHidden,
     Plain,
     Outside,
-    /// A read-in word before a restart inside its ayah.
-    Given,
     /// A wrong word, hidden until tapped.
     Wrong,
     /// An omitted word or part of a skipped passage, hidden.
@@ -64,12 +62,11 @@ impl Look {
             Some(Slip::Wrong | Slip::Missing | Slip::Sound) if !recall => Style::Mistake,
             Some(Slip::Sound) if progress.shown(sel, at) => Style::Mistake,
             _ if hinted => Style::Hint,
-            _ if sel.given(at) => Style::Given,
             _ if progress.shown(sel, at) => Style::Heard,
             _ => match (display, sel.index(at)) {
                 (Display::Read, Some(_)) => Style::Plain,
                 (Display::Read, None) => Style::Outside,
-                (Display::Recall, Some(_)) if at == sel.recall => Style::Start,
+                (Display::Recall, Some(_)) if sel.start() == Some(at) => Style::Start,
                 (Display::Recall, Some(_)) => Style::Hidden,
                 (Display::Recall, None) => Style::OutsideHidden,
             },
@@ -185,7 +182,6 @@ impl Geometry {
                             outline(&mut pix, left + pad, right - pad, y, y * 0.3, RED);
                             None
                         }
-                        Style::Given => Some(INK),
                         Style::Hidden | Style::OutsideHidden => {
                             pill(
                                 &mut pix,

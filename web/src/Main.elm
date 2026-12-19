@@ -98,6 +98,17 @@ type alias Verse =
     { surah : Int, ayah : Int }
 
 
+{-| A page's practice, kept while the reader is on another page.
+-}
+type alias Kept =
+    { start : Verse, progress : Progress }
+
+
+ayahOf : Location -> Verse
+ayahOf at =
+    { surah = at.surah, ayah = at.ayah }
+
+
 type Tab
     = Surahs
     | Juz
@@ -188,6 +199,10 @@ type alias App =
     , screen : Screen
     , take : Take
     , progress : Progress
+
+    -- The practice on pages other than the open one, since the app started.
+    -- Turning back to a page shows what was revealed and marked there.
+    , sessions : Dict Int Kept
     , display : Display
     , updateReady : Bool
     , files : Files
@@ -256,6 +271,7 @@ init value =
                         , screen = Picker
                         , take = Ready
                         , progress = Practice.emptyProgress
+                        , sessions = Dict.empty
                         , display = Read
                         , updateReady = False
                         , files = NotStarted
@@ -474,7 +490,7 @@ step msg app =
             ( { app | progress = { progress | expanded = Nothing } }, Cmd.none )
 
         Retry at ->
-            finish (Restart at) app
+            finish (Restart (ayahOf at)) app
 
         Down gesture ->
             let
@@ -511,7 +527,7 @@ step msg app =
                     case gesture.target of
                         Just (OnWord _ at) ->
                             if gesture.id == id && abs gesture.dx < 10 && abs gesture.dy < 10 && not gesture.held then
-                                finish (Restart at) { app | press = Pressed { gesture | held = True }, swipe = Idle }
+                                finish (Restart (ayahOf at)) { app | press = Pressed { gesture | held = True }, swipe = Idle }
 
                             else
                                 ( app, Cmd.none )
@@ -606,6 +622,27 @@ opening then_ page verse app =
 
             Just data ->
                 let
+                    current =
+                        app.sheet.selection
+
+                    sessions =
+                        if app.progress == Practice.emptyProgress then
+                            app.sessions
+
+                        else
+                            Dict.insert app.sheet.data.number
+                                { start = { surah = current.surah, ayah = current.first }, progress = app.progress }
+                                app.sessions
+
+                    -- A page picked with a verse starts over there.
+                    kept =
+                        case verse of
+                            Just _ ->
+                                Nothing
+
+                            Nothing ->
+                                Dict.get page sessions
+
                     -- Reuse the page under the finger, keeping the departing page until the slide ends.
                     placed =
                         case app.swipe of
@@ -634,26 +671,48 @@ opening then_ page verse app =
                                 Just turned
 
                             Nothing ->
-                                Sheet.build data verse |> Maybe.map (\sheet -> { app | sheet = sheet, swipe = Idle })
+                                Sheet.build data
+                                    (case kept of
+                                        Just k ->
+                                            Just k.start
+
+                                        Nothing ->
+                                            verse
+                                    )
+                                    |> Maybe.map (\sheet -> { app | sheet = sheet, swipe = Idle })
                 in
                 case replaced of
                     Just next ->
                         let
-                            ( saved, kept ) =
+                            progress =
+                                Maybe.map .progress kept |> Maybe.withDefault Practice.emptyProgress
+
+                            ( saved, bookmarked ) =
                                 save
                                     { next
                                         | screen = Reader
                                         , query = ""
-                                        , progress = Practice.emptyProgress
-                                        , take = Ready
+                                        , progress = progress
+                                        , sessions = Dict.remove page sessions
+                                        , take =
+                                            if Practice.settled progress then
+                                                Review
+
+                                            else
+                                                Ready
                                     }
                         in
                         case then_ of
                             JustOpen ->
-                                ( saved, kept )
+                                ( saved, bookmarked )
 
+                            -- Listening goes on, unless the page has nothing left to recite.
                             KeepListening ->
-                                start saved |> Tuple.mapSecond (\listen -> Cmd.batch [ kept, listen ])
+                                if List.isEmpty (Practice.remaining saved.sheet.selection saved.progress) then
+                                    ( saved, bookmarked )
+
+                                else
+                                    start saved |> Tuple.mapSecond (\listen -> Cmd.batch [ bookmarked, listen ])
 
                     Nothing ->
                         ( { app | take = Failed }, Cmd.none )
@@ -749,10 +808,10 @@ afterStop action app =
         Continue page ->
             opening KeepListening page Nothing app
 
-        Restart at ->
+        Restart from ->
             save
                 { app
-                    | sheet = Sheet.select at app.sheet
+                    | sheet = Sheet.select from app.sheet
                     , take = Ready
                     , display = Recall
                     , progress = Practice.emptyProgress
@@ -792,9 +851,12 @@ start app =
     let
         sel =
             app.sheet.selection
+
+        progress =
+            Practice.resume sel app.progress
     in
-    ( { app | display = Recall, progress = Practice.emptyProgress, take = Preparing }
-    , begin { surah = sel.surah, first = sel.first, last = sel.last }
+    ( { app | display = Recall, progress = progress, take = Preparing }
+    , begin (Practice.passage sel progress)
     )
 
 
@@ -837,14 +899,14 @@ deliver now event app =
             ( next, Cmd.none )
 
 
-{-| A page turns once its last word shows, mistakes or not.
+{-| A page turns once this take reaches its last word, mistakes or not.
 -}
 autoTurn : App -> ( App, Cmd Msg )
 autoTurn app =
     let
         finished =
             Sheet.lastWord app.sheet
-                |> Maybe.map (Practice.shown app.sheet.selection app.progress)
+                |> Maybe.map (Practice.reached app.sheet.selection app.progress)
                 |> Maybe.withDefault False
     in
     case app.take of
@@ -973,7 +1035,7 @@ preview page dx gesture app =
         ( app, Cmd.none )
 
     else
-        case Dict.get page app.pages |> Maybe.andThen (\data -> Sheet.build data Nothing) of
+        case Dict.get page app.pages |> Maybe.andThen (\data -> Sheet.build data (Dict.get page app.sessions |> Maybe.map .start)) of
             Just next ->
                 ( { app | swipe = Dragging dx gesture.width next }, Cmd.none )
 
@@ -1325,7 +1387,11 @@ status app =
                     ( "Loading models…", "جارٍ تحميل نماذج التلاوة…", Calm )
 
         Listening _ Waiting _ ->
-            ( "Listening · Start at ayah " ++ String.fromInt sel.first, "أستمع إليك · ابدأ من الآية " ++ String.fromInt sel.first, Good )
+            let
+                ayah =
+                    String.fromInt (Practice.passage sel app.progress).first
+            in
+            ( "Listening · Start at ayah " ++ ayah, "أستمع إليك · ابدأ من الآية " ++ ayah, Good )
 
         Listening _ (Update Finding _) _ ->
             ( "Listening · Finding your place", "أستمع إليك · جارٍ تحديد موضعك", Calm )
@@ -1371,15 +1437,11 @@ readyStatus app =
     in
     case app.display of
         Read ->
-            ( "Hold a word to start there", "اضغط مطوّلًا على كلمة للبدء منها", Calm )
+            ( "Hold an ayah to start there", "اضغط مطوّلًا على آية للبدء منها", Calm )
 
         Recall ->
             if app.progress == Practice.emptyProgress then
-                if Practice.given sel { surah = sel.recall.surah, ayah = sel.recall.ayah, word = 1 } then
-                    ( "Start at ayah " ++ ayah ++ ", then continue from memory", "اقرأ أول الآية " ++ ayah ++ " ثم أكمل من حفظك", Good )
-
-                else
-                    ( "Start at ayah " ++ ayah, "ابدأ من الآية " ++ ayah, Good )
+                ( "Start at ayah " ++ ayah, "ابدأ من الآية " ++ ayah, Good )
 
             else
                 case Practice.remaining sel app.progress of
@@ -1430,7 +1492,7 @@ progressStatus app =
                         String.fromInt (Practice.shownCount sel app.progress)
 
                     total =
-                        String.fromInt (List.length (List.filter (\( _, at ) -> key at >= key sel.recall) sel.words))
+                        String.fromInt (List.length sel.words)
 
                     ( en, ar ) =
                         if reviewing then
@@ -1684,10 +1746,20 @@ pageRatio app =
 paper : App -> Html Msg
 paper app =
     let
+        -- Another page shows the practice kept for it.
+        progressOn sheet =
+            if sheet.data.number == app.sheet.data.number then
+                app.progress
+
+            else
+                Dict.get sheet.data.number app.sessions
+                    |> Maybe.map .progress
+                    |> Maybe.withDefault Practice.emptyProgress
+
         panel left sheet =
             ( String.fromInt sheet.data.number
             , div [ A.class "panel", A.style "left" (String.fromInt left ++ "%") ]
-                [ Sheet.view app.ornaments (surround sheet) app.progress app.display sheet ]
+                [ Sheet.view app.ornaments (surround sheet) (progressOn sheet) app.display sheet ]
             )
 
         surround sheet =

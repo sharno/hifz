@@ -16,7 +16,7 @@ import Tilawa exposing (Event)
 
 type alias Recording =
     { name : String
-    , start : Location
+    , start : { surah : Int, ayah : Int }
     , words : List Location
     , steps : List ( Float, Event )
     , checkpoints : List Checkpoint
@@ -35,7 +35,7 @@ recording : Decoder Recording
 recording =
     D.map5 Recording
         (D.field "name" D.string)
-        (D.field "start" Book.locationDecoder)
+        (D.field "start" (D.map2 (\surah ayah -> { surah = surah, ayah = ayah }) (D.field "surah" D.int) (D.field "ayah" D.int)))
         (D.field "words" (D.list Book.locationDecoder))
         (D.field "steps" (D.list (D.map2 Tuple.pair (D.field "ms" D.float) (D.field "event" Tilawa.eventDecoder))))
         (D.field "checkpoints"

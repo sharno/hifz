@@ -1,14 +1,21 @@
 use book::{Location, Surah, Verse};
 
+/// The ayahs of one surah on a page that a take recites, from where the reader
+/// starts to the page's end. A take always starts at an ayah's first word:
+/// Tilawa is told where an ayah starts, and the page shows the same start.
 pub struct Selection {
     pub surah: Surah,
     pub first: u16,
     pub last: u16,
     pub words: Vec<(usize, Location)>,
-    /// The first word recited from memory. Tilawa can only be told where an
-    /// ayah starts, so a restart inside an ayah keeps its earlier words on the
-    /// page as a read-in. Reading them aloud lets Tilawa find the reciter at once.
-    pub recall: Location,
+}
+
+/// The ayahs Tilawa listens for in one take.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Passage {
+    pub surah: Surah,
+    pub first: u16,
+    pub last: u16,
 }
 
 impl Selection {
@@ -20,36 +27,34 @@ impl Selection {
                     .any(|(_, at)| at.surah == v.surah && at.ayah >= v.ayah)
             })
             .unwrap_or(Verse::first(words.first()?.1.surah));
-        Self::from_word(
-            words.iter().copied(),
-            Location {
-                surah: start.surah,
-                ayah: start.ayah,
-                word: 1,
-            },
-        )
+        Self::from_verse(words.iter().copied(), start)
     }
-    pub fn from_word(
+    /// The selection from `start` to the page's end.
+    pub fn from_verse(
         words: impl Iterator<Item = (usize, Location)>,
-        recall: Location,
+        start: Verse,
     ) -> Option<Self> {
-        let opening = Location { word: 1, ..recall };
         let words: Vec<_> = words
-            .filter(|(_, at)| at.surah == recall.surah && *at >= opening)
+            .filter(|(_, at)| at.surah == start.surah && at.ayah >= start.ayah)
             .collect();
         Some(Self {
-            surah: recall.surah,
+            surah: start.surah,
             first: words.first()?.1.ayah,
             last: words.last()?.1.ayah,
             words,
-            recall,
         })
     }
     pub fn index(&self, at: Location) -> Option<usize> {
         self.words.binary_search_by_key(&at, |(_, loc)| *loc).ok()
     }
-    /// A read-in word: shown from the start, never hidden or hinted.
-    pub fn given(&self, at: Location) -> bool {
-        at < self.recall && self.index(at).is_some()
+    /// Where the selection starts: the first word recited from memory.
+    pub fn start(&self) -> Option<Location> {
+        self.words.first().map(|(_, at)| *at)
+    }
+    pub fn verse(&self) -> Verse {
+        Verse {
+            surah: self.surah,
+            ayah: self.first,
+        }
     }
 }

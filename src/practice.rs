@@ -5,11 +5,11 @@ mod selection;
 #[cfg(test)]
 mod tests;
 
-use book::{Location, Page};
+use book::{Location, Page, Verse};
 pub use events::*;
 pub use progress::Progress;
 use rune_time::{Duration, Instant};
-pub use selection::Selection;
+pub use selection::{Passage, Selection};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Take {
@@ -29,7 +29,8 @@ pub enum AfterStop {
     Turn(Page),
     /// Turned while listening: open the page and keep listening there.
     Continue(Page),
-    Restart(Location),
+    /// Start over at this ayah.
+    Restart(Verse),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,6 +89,31 @@ impl Take {
             self,
             Self::Preparing | Self::Loading | Self::Listening(..) | Self::Finishing(_)
         )
+    }
+}
+
+/// What a take marks besides wrong, missing and added words.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Checks {
+    Words,
+    /// Also vowels, letters that sound alike, and shadda.
+    Letters,
+    /// Also madd, ghunna, qalqalah and tafkheem.
+    Tajweed,
+}
+
+impl Checks {
+    pub const ALL: [Self; 3] = [Self::Words, Self::Letters, Self::Tajweed];
+    /// The name hosts use for it, the same in Kotlin.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Words => "Words",
+            Self::Letters => "Letters",
+            Self::Tajweed => "Tajweed",
+        }
+    }
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.name() == name)
     }
 }
 

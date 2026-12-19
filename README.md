@@ -14,20 +14,23 @@ Hifz uses Arabic on Arabic-language devices and English elsewhere. Choose **Sett
 2. Drag right for the next page or left for the previous page. The page follows your finger. Release a short drag to return to the current page. On shared pages, tap another surah to switch before starting.
 3. Tap **Recite** to hide the text and start listening. The status names the ayah Hifz expects you to start at. A word appears once you start the next word, or when you tap **Stop**, so a half-said word never shows early. If you skip an ayah, Hifz says so and keeps the words after it hidden until you go back or stop.
 4. Tap **Word**, **Line** or **Ayah** for a hint starting at the first gap, even if Hifz recognized later words. Hints appear in gold. After four quiet seconds, **Word** lights up as a nudge. Use **Show** or **Hide** to toggle the full text.
-5. Hold a word or its hidden bar to reset practice from there. The dark green bar marks the starting word. Earlier words of that ayah stay visible: start reading at the ayah, which helps Hifz find you in about two seconds, then continue from memory. Tap **Recite** to begin. The bookmark saves the ayah, so reopening the app starts at the beginning of that ayah.
-6. Tap **Stop** to review the current take. **Retry** restarts from the ayah of the first wrong or missing word. Turning a page or choosing a new starting word also stops the microphone and clears the previous take.
+5. Hold any word of an ayah, or its hidden bar, to reset practice from the start of that ayah. The dark green bar marks the starting word. Tap **Recite** to begin. The bookmark saves the ayah, so reopening the app starts at the beginning of that ayah.
+6. Tap **Stop** to review the current take. **Retry** restarts from the ayah of the first wrong or missing word. Turning a page while listening keeps listening on the new page.
+7. Each page keeps what you revealed and the marks on it until the app closes. Turn back to a page to see it as you left it. **Recite** on that page continues from the first word left; on a finished page it starts over. Holding a word or choosing a place from the list starts that page over.
 
 The first recitation loads the models. Wait for **Listening** to start. The five bars show microphone input. Before Hifz finds your place, **Low mic level** appears after two quiet seconds and clears as soon as the input rises.
 
-**Following** means Hifz has matched your place. **Several possible matches** means the words fit multiple passages. Keep reciting to help narrow it down. If Hifz matches another passage, it names the surah and ayah and leaves your page in place. The delay estimate compares the latest position’s audio timestamp with the time it appeared. It turns amber at one second and includes the model’s recognition delay.
+**Following** means Hifz has matched your place. Once it follows you, it moves only within your ayah and the ayahs either side, so a similar phrase elsewhere on the page doesn't pull it away. **Several possible matches** means the words fit multiple passages. Keep reciting to help narrow it down. If Hifz matches another passage, it names the surah and ayah and leaves your page in place. The delay estimate compares the latest position’s audio timestamp with the time it appeared. It turns amber at one second and includes the model’s recognition delay.
 
 Mistakes keep the page in order:
 
 - A wrong word stays hidden on a red bar. Tap it to reveal the right word.
 - A missed word or skipped ayah shows as a dashed red outline.
 - An added word puts a red caret where you added it.
-- A pronunciation note underlines the word.
+- A pronunciation note underlines the word. Go back and say the word again to clear it; saying it wrong again marks it again.
 - In review, an amber dot marks a word you corrected yourself.
+
+**Settings → Check recitation for** picks what Hifz marks besides wrong, missed and added words: **Words** only, **+ Letters** (vowels, letters that sound alike, shadda; the default) or **+ Tajweed** (also madd, ghunna, qalqalah and tafkheem).
 
 Tap a marked word or its correction message during recitation or review. A short madd can show the estimated duration and the target range in counts. A missing shadda has its own prompt. Hifz uses recognition confidence to filter corrections, and removes a flag when the model withdraws it. These are practice suggestions and can be wrong.
 
@@ -124,6 +127,6 @@ The repository secrets `HIFZ_KEYSTORE` and `HIFZ_STORE_PASSWORD` hold the base64
 
 - [Tanzil Quran Metadata](https://tanzil.net/docs/Quran_Metadata) supplies the 30 juz and 240 rubʿ boundaries. The offline index uses the opening words from the same reference as the verifier.
 
-- [Tilawa for Android](https://github.com/yazinsai/tilawa/tree/main/packages/tilawa-android) 2.5.1 pairs the v3 Full listener with the v5 word verifier. Pronunciation mode is enabled. ONNX Runtime is pinned to 1.24.3 because 1.32 crashed during model loading on the ARM64 API 35 emulator.
+- [Tilawa for Android](https://github.com/yazinsai/tilawa/tree/main/packages/tilawa-android) 2.5.1 pairs the v3 Full listener with the v5 word verifier. The checks setting picks Tilawa's pronunciation classes. ONNX Runtime is pinned to 1.24.3 because 1.32 crashed during model loading on the ARM64 API 35 emulator.
 - [Madina QPC V2 layout and fonts](https://github.com/zonetecde/mushaf-layout/tree/d826d1b6640483ae02707a050774e6b0665ffce2) provide the printed lines and calligraphy. The [glyph archive](https://github.com/sharno/hifz/releases/tag/glyphs-faithful-1) is built from those fonts by [Mushaf Glyphs](https://github.com/sharno/mushaf-glyphs) with preset `faithful`. Chapter names come from [Quran Foundation](https://api.quran.com/api/v4/chapters). The build aligns all 6,236 ayahs with the Tilawa reference derived from [Tanzil](https://tanzil.net).
 - [Notices](src/main/assets/notices) include credits and third-party terms. The original font and data licenses apply to these assets.

@@ -1,6 +1,7 @@
 import { cacheName, key, offline, type Asset } from "./cache";
 import { transfer } from "./progress";
 import { language, local, languageControl, type Translation } from "./language";
+import { checksControl } from "./checks";
 import { pageStyleControl } from "./page-style";
 import { standalone, type Installer } from "./install";
 
@@ -252,9 +253,15 @@ export function offlineControls(host: Host, installer: Installer) {
     display(state);
   }
   const pageStyles = pageStyleControl(element("page-full", HTMLButtonElement), element("page-compact", HTMLButtonElement), host.pageStyleChanged);
+  const checks = checksControl({
+    words: element("checks-words", HTMLButtonElement),
+    letters: element("checks-letters", HTMLButtonElement),
+    tajweed: element("checks-tajweed", HTMLButtonElement),
+  });
   languageControl(element("language", HTMLButtonElement), () => {
     host.languageChanged(language());
     pageStyles.render();
+    checks.render();
     render();
   });
   return (error?: Translation) => {
@@ -262,6 +269,7 @@ export function offlineControls(host: Host, installer: Installer) {
     reason.hidden = !error;
     render();
     pageStyles.render();
+    checks.render();
     dialog.showModal();
     void refresh();
   };

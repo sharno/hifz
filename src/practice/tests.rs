@@ -16,7 +16,24 @@ fn selection() -> Selection {
         first: 2,
         last: 2,
         words: (1..=6).map(|i| (usize::from((i - 1) / 3), at(i))).collect(),
-        recall: at(1),
+    }
+}
+/// Ayahs 1 to 4 of al-Baqarah, two words each, one line per ayah.
+fn ayahs() -> Selection {
+    Selection::from_verse(
+        (1..=4).flat_map(|ayah| (1..=2).map(move |word| (usize::from(ayah), word2(ayah, word)))),
+        book::Verse {
+            surah: Surah(2),
+            ayah: 1,
+        },
+    )
+    .expect("ayahs")
+}
+fn word2(ayah: u16, word: u16) -> Location {
+    Location {
+        surah: Surah(2),
+        ayah,
+        word,
     }
 }
 fn shown(p: &Progress, sel: &Selection) -> BTreeSet<Location> {
@@ -271,23 +288,126 @@ fn hints_return_to_skipped_passage_even_after_locking_on_the_last_word() {
     assert_eq!(p.remaining(&sel).next(), Some((7, word(4, 3))));
 }
 #[test]
-fn restart_clips_ayah_spans_and_ignores_earlier_marks() {
-    let sel = Selection::from_word(selection().words.into_iter(), at(3)).expect("restart");
+fn a_selection_ignores_marks_before_its_ayah() {
+    let sel = Selection::from_verse(
+        ayahs().words.into_iter(),
+        book::Verse {
+            surah: Surah(2),
+            ayah: 2,
+        },
+    )
+    .expect("selection");
     let now = Instant::now();
     let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
     let mut p = Progress::default();
-    p.receive(listening, &sel, position("locked", &[]), now);
     p.receive(
         listening,
         &sel,
-        checker("before", "confirmed", false, at(1)),
+        checker("before", "confirmed", false, word2(1, 2)),
         now,
     );
-    assert_eq!((sel.first, sel.recall), (2, at(3)));
-    assert!(sel.given(at(1)) && sel.given(at(2)) && !sel.given(at(3)));
-    assert!(shown(&p, &sel).is_empty());
+    assert_eq!((sel.first, sel.start()), (2, Some(word2(2, 1))));
     assert!(p.marks.is_empty());
-    assert_eq!(p.remaining(&sel).next(), Some((0, at(3))));
+    assert_eq!(p.remaining(&sel).next(), Some((2, word2(2, 1))));
+}
+#[test]
+fn once_following_a_lock_two_ayahs_away_is_ignored() {
+    let sel = ayahs();
+    let now = Instant::now();
+    let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
+    let following = Take::Listening(
+        now,
+        Tracking::Update(Place::Following, Duration::ZERO),
+        Meter::Starting,
+    );
+    // The first lock may land anywhere in the passage.
+    let mut p = Progress::default();
+    assert_eq!(
+        p.receive(listening, &sel, locked(word2(3, 1), word2(3, 2)), now),
+        following
+    );
+    assert_eq!(p.following(), Some(word2(3, 2)));
+    let mut p = Progress::default();
+    p.receive(listening, &sel, locked(word2(1, 1), word2(1, 2)), now);
+    // A look-alike two ayahs on leaves the reader where they are.
+    assert_eq!(
+        p.receive(listening, &sel, locked(word2(3, 1), word2(3, 2)), now),
+        following
+    );
+    assert_eq!(p.following(), Some(word2(1, 2)));
+    // The next ayah, and back to the one before, are followed.
+    p.receive(listening, &sel, locked(word2(2, 1), word2(2, 2)), now);
+    assert_eq!(p.following(), Some(word2(2, 2)));
+    p.receive(listening, &sel, locked(word2(1, 1), word2(1, 1)), now);
+    assert_eq!(p.following(), Some(word2(1, 1)));
+}
+#[test]
+fn a_pronunciation_mark_clears_when_the_reciter_says_the_word_again() {
+    let sel = selection();
+    let now = Instant::now();
+    let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
+    let mut p = Progress::default();
+    p.receive(listening, &sel, locked(at(1), at(2)), now);
+    p.receive(listening, &sel, locked(at(1), at(3)), now);
+    p.receive(
+        listening,
+        &sel,
+        verdict("ghunna", Check::Confirmed, Mistake::Ghunna, at(2)),
+        now,
+    );
+    p.receive(
+        listening,
+        &sel,
+        verdict("wrong", Check::Confirmed, Mistake::WrongWord, at(3)),
+        now,
+    );
+    // Reading on keeps the mark.
+    p.receive(listening, &sel, locked(at(1), at(4)), now);
+    assert!(p.mistaken(at(2)));
+    // Going back over the word clears it. A wrong word waits for Tilawa.
+    p.receive(listening, &sel, locked(at(1), at(2)), now);
+    assert!(!p.mistaken(at(2)) && p.mistaken(at(3)));
+    // Saying it wrong again marks it again.
+    p.receive(
+        listening,
+        &sel,
+        verdict("again", Check::Confirmed, Mistake::Ghunna, at(2)),
+        now,
+    );
+    assert!(p.mistaken(at(2)));
+}
+#[test]
+fn a_new_take_keeps_what_shows_and_continues_with_what_is_left() {
+    let sel = ayahs();
+    let now = Instant::now();
+    let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
+    let mut p = Progress::default();
+    p.receive(listening, &sel, locked(word2(1, 1), word2(2, 1)), now);
+    p.receive(
+        listening,
+        &sel,
+        checker("m#1", "confirmed", false, word2(1, 2)),
+        now,
+    );
+    p.receive(listening, &sel, Event::Finished, now);
+    let shown_before = shown(&p, &sel);
+    let mut next = p.resume(&sel);
+    assert_eq!(shown(&next, &sel), shown_before);
+    assert!(!next.reached(&sel, word2(2, 1)) && !next.settled());
+    assert_eq!(next.passage(&sel).first, 2);
+    // Tilawa numbers verdicts per take: a new one with the same id is another mark.
+    next.receive(
+        listening,
+        &sel,
+        checker("m#1", "confirmed", false, word2(2, 2)),
+        now,
+    );
+    assert!(next.mistaken(word2(1, 2)) && next.mistaken(word2(2, 2)));
+    // A page with nothing left starts over.
+    let mut done = Progress::default();
+    done.receive(listening, &sel, locked(word2(1, 1), word2(4, 2)), now);
+    done.receive(listening, &sel, Event::Finished, now);
+    assert_eq!(done.resume(&sel), Progress::default());
 }
 #[test]
 fn resolving_an_omission_restores_the_next_hint() {

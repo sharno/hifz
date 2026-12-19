@@ -174,9 +174,9 @@ lastWord sheet =
             )
 
 
-select : Location -> Sheet -> Sheet
-select at sheet =
-    case Practice.selectFrom (words sheet.data) at of
+select : { surah : Int, ayah : Int } -> Sheet -> Sheet
+select from sheet =
+    case Practice.selectFrom (words sheet.data) from of
         Just selection ->
             { sheet | selection = selection }
 
@@ -324,8 +324,6 @@ type Style
     | OutsideHidden
     | Plain
     | Outside
-      -- A read-in word before a restart inside its ayah.
-    | Given
       -- A wrong word, hidden until tapped.
     | WrongSlot
       -- An omitted word or part of a skipped passage, hidden.
@@ -411,9 +409,6 @@ plainStyle sel progress display hinted at =
     if hinted then
         HintStyle
 
-    else if Practice.given sel at then
-        Given
-
     else if Practice.shown sel progress at then
         Heard
 
@@ -426,7 +421,7 @@ plainStyle sel progress display hinted at =
                 Outside
 
             ( Recall, True ) ->
-                if at == sel.recall then
+                if Practice.startWord sel == Just at then
                     Start
 
                 else
@@ -770,9 +765,6 @@ visibleText style =
         Outside ->
             True
 
-        Given ->
-            True
-
         Mistake ->
             True
 
@@ -857,9 +849,6 @@ viewRun sheet progress display g line top ( run, left, right ) =
                     , pill (left + pad) (right - pad) (top + half * 1.89) (half * 0.055) gold target
                     , text red
                     ]
-
-                Given ->
-                    [ text ink ]
 
                 Plain ->
                     [ text ink ]

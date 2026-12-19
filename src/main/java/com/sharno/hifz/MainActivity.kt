@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.WindowManager
 import dev.rune.RuneActivity
 import dev.tilawa.Passage
+import dev.tilawa.SessionPolicy
 import dev.tilawa.Tilawa
 import dev.tilawa.TilawaEvent
 import kotlinx.coroutines.*
@@ -66,7 +67,8 @@ class MainActivity : RuneActivity() {
         bookmark.edit().putInt("page", page).putInt("surah", surah).putInt("ayah", ayah).apply()
     }
 
-    fun begin(surah: Int, first: Int, last: Int) {
+    fun begin(surah: Int, first: Int, last: Int, checks: String) {
+        val policy = practicePolicy(Checks.valueOf(checks))
         val stop = CompletableDeferred<Unit>()
         recording = stop
         stayAwake()
@@ -83,7 +85,7 @@ class MainActivity : RuneActivity() {
                         deliver("""{"type":"starting"}""")
                     }
                 }
-                if (!stop.isCompleted) listen(loaded, Passage(surah, first, last), stop)
+                if (!stop.isCompleted) listen(loaded, Passage(surah, first, last), policy, stop)
                 deliver("""{"type":"finished"}""")
             } catch (e: CancellationException) {
                 throw e
@@ -97,8 +99,8 @@ class MainActivity : RuneActivity() {
         }
     }
 
-    private suspend fun listen(loaded: Tilawa, passage: Passage, stop: Deferred<Unit>) {
-        val session = loaded.startMemorization(passage, practicePolicy)
+    private suspend fun listen(loaded: Tilawa, passage: Passage, policy: SessionPolicy, stop: Deferred<Unit>) {
+        val session = loaded.startMemorization(passage, policy)
         try {
             if (stop.isCompleted) return
             coroutineScope {
