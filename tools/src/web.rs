@@ -78,7 +78,7 @@ pub fn build() -> Result<()> {
     // Generated indexes and the Elm bundle that the TypeScript imports.
     fs::create_dir_all("build/web")?;
     copy_files(Path::new("src/main/assets/notices"), &site.join("notices"))?;
-    fs::copy("macos/HifzMark.svg", site.join("HifzMark.svg"))?;
+    fs::copy("web/HifzMark.svg", site.join("HifzMark.svg"))?;
     fs::copy(
         "web/manifest.webmanifest",
         site.join("manifest.webmanifest"),
