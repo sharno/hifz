@@ -1,10 +1,17 @@
 package com.sharno.hifz
 
 import android.Manifest
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import dev.rune.RuneActivity
@@ -12,6 +19,7 @@ import dev.tilawa.Passage
 import dev.tilawa.Tilawa
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import java.io.File
 import kotlin.math.sqrt
 
 class MainActivity : RuneActivity() {
@@ -24,12 +32,85 @@ class MainActivity : RuneActivity() {
     private external fun attach(page: Int, surah: Int, ayah: Int)
     private external fun deliver(json: String)
     private external fun detach()
+    private external fun declined(cancelled: Boolean)
+
+    // Session installs report back here, on the main thread.
+    private val installStatus = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION ->
+                    confirmation(intent)?.let(::startActivity) ?: declined(false)
+                PackageInstaller.STATUS_SUCCESS -> Unit
+                PackageInstaller.STATUS_FAILURE_ABORTED -> declined(true)
+                else -> {
+                    Log.e("Hifz", "Update failed ($status): ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+                    declined(false)
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         System.loadLibrary("hifz")
         attach(bookmark.getInt("page", 1), bookmark.getInt("surah", 1), bookmark.getInt("ayah", 1))
         super.onCreate(savedInstanceState)
+        val filter = IntentFilter(INSTALL_STATUS)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(installStatus, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(installStatus, filter)
+        }
     }
+
+    // Called by the Rune UI: the Rust core downloads and verifies the APK here.
+    fun updates(): String = File(cacheDir, "updates").path
+
+    fun install(path: String) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { commit(File(path)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Hifz", "Update failed", e)
+                declined(false)
+            }
+        }
+    }
+
+    // Android checks the APK's signing key matches before it replaces the app.
+    private fun commit(apk: File) {
+        val installer = packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(packageName)
+            setSize(apk.length())
+        }
+        val id = installer.createSession(params)
+        try {
+            installer.openSession(id).use { session ->
+                apk.inputStream().use { input ->
+                    session.openWrite("Hifz.apk", 0, apk.length()).use { output ->
+                        input.copyTo(output)
+                        session.fsync(output)
+                    }
+                }
+                // The system adds the status to this intent, so it must stay mutable.
+                val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                val status = Intent(INSTALL_STATUS).setPackage(packageName)
+                val pending = PendingIntent.getBroadcast(this, id, status, PendingIntent.FLAG_UPDATE_CURRENT or mutable)
+                session.commit(pending.intentSender)
+            }
+        } catch (e: Exception) {
+            installer.abandonSession(id)
+            throw e
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun confirmation(intent: Intent): Intent? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_INTENT)
 
     // Called by the Rune UI on Android's main thread.
     fun readAsset(path: String): ByteArray = assets.open(path).use { it.readBytes() }
@@ -132,6 +213,7 @@ class MainActivity : RuneActivity() {
 
     override fun onDestroy() {
         scope.cancel()
+        unregisterReceiver(installStatus)
         detach()
         engine?.let { loaded -> CoroutineScope(Dispatchers.IO).launch { loaded.dispose() } }
         super.onDestroy()
@@ -149,5 +231,9 @@ class MainActivity : RuneActivity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(code, permissions, grants)
         if (code == 1) permission?.complete(grants.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+    }
+
+    private companion object {
+        const val INSTALL_STATUS = "com.sharno.hifz.INSTALL_STATUS"
     }
 }

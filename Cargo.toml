@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "hifz"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 publish = false
 
@@ -28,6 +28,7 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 ttf-parser = "0.25"
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
 semver = "1"
+ring = "0.17"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

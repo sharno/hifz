@@ -1,12 +1,17 @@
-use crate::{Host, Page, Selection, Surah, Verse, practice::Event, ui};
+use crate::{
+    Host, Page, Selection, Surah, Verse,
+    practice::Event,
+    ui,
+    update::{Declined, Handoff, Installer, Package},
+};
 use anyhow::{Context, Result};
 use jni::{
     JNIEnv, JavaVM,
     objects::{GlobalRef, JByteArray, JObject, JString, JValue},
-    sys::jint,
+    sys::{jboolean, jint},
 };
 use rune::AppHandle;
-use std::cell::RefCell;
+use std::{cell::RefCell, path::PathBuf};
 
 struct Android {
     vm: JavaVM,
@@ -42,6 +47,31 @@ impl Host for Android {
     }
     fn microphone(&self) -> Option<&dyn crate::Microphone> {
         Some(self)
+    }
+    fn installer(&self) -> Option<&dyn Installer> {
+        Some(self)
+    }
+}
+
+impl Installer for Android {
+    fn downloads(&self) -> Result<PathBuf> {
+        let mut env = self.vm.get_env()?;
+        let path = env
+            .call_method(&self.activity, "updates", "()Ljava/lang/String;", &[])?
+            .l()?;
+        let path: String = env.get_string(&JString::from(path))?.into();
+        Ok(path.into())
+    }
+    fn install(&self, package: Package) -> Result<Handoff> {
+        let mut env = self.vm.get_env()?;
+        let path = env.new_string(package.path().to_str().context("Update path")?)?;
+        env.call_method(
+            &self.activity,
+            "install",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&path)],
+        )?;
+        Ok(Handoff::Confirm)
     }
 }
 
@@ -144,6 +174,23 @@ extern "system" fn Java_com_sharno_hifz_MainActivity_deliver(
             }
         });
     }
+}
+/// The system install prompt ended without installing; success replaces the process instead.
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_sharno_hifz_MainActivity_declined(
+    _: JNIEnv,
+    _: JObject,
+    cancelled: jboolean,
+) {
+    let declined = match cancelled {
+        0 => Declined::Failed,
+        _ => Declined::Cancelled,
+    };
+    BINDING.with_borrow(|binding| {
+        if let Binding::Running(app) = binding {
+            app.update(move |s, _| s.declined(declined));
+        }
+    });
 }
 #[unsafe(no_mangle)]
 extern "system" fn Java_com_sharno_hifz_MainActivity_detach(_: JNIEnv, _: JObject) {

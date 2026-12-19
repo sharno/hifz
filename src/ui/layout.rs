@@ -255,7 +255,7 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
         Screen::Picker => {
             picker(s, width, height, cx.keyboard_inset() > 0., lang).key("menu-screen")
         }
-        Screen::Settings => s.updates.settings(lang, height).key("settings-screen"),
+        Screen::Settings => s.settings(lang, height).key("settings-screen"),
     };
     col()
         // Rune otherwise keeps the outgoing screen and scroll rows mounted

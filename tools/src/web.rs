@@ -68,7 +68,6 @@ fn commit() -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
-
 pub fn build() -> Result<()> {
     let site = Path::new("build/site");
     // Stale bundles would otherwise be included in the download list.

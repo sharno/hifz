@@ -1,8 +1,11 @@
 name: Release Hifz
 
+# A version tag builds every package into a draft release. The publisher then
+# signs its checksums and publishes it (`cargo run -p xtask -- publish vX.Y.Z`),
+# so the apps never see a release before its builds are attached.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -56,7 +59,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
       - name: Test and build the ARM64 release
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           version=${TAG:-ci.$GITHUB_RUN_NUMBER}
           ./gradlew --no-daemon lintRelease assembleRelease -Pabi=arm64-v8a \
@@ -94,7 +97,7 @@ jobs:
           key: ${{ matrix.runner }}-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Build Swift and Rust for ${{ matrix.platform }}
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           IPHONEOS_DEPLOYMENT_TARGET: '16.0'
           MACOSX_DEPLOYMENT_TARGET: '14.0'
         run: |
@@ -172,7 +175,7 @@ jobs:
           compression-level: 0
 
   publish:
-    if: github.event_name == 'release'
+    if: github.ref_type == 'tag'
     needs: [sign, apple, desktop]
     permissions:
       contents: write
@@ -182,11 +185,18 @@ jobs:
         with:
           pattern: '{android,universal,ios,simulator,windows,linux}'
           merge-multiple: true
-      - name: Attach all builds to the published release
+      - name: Attach all builds to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           files=(Hifz.apk Hifz-Linux-x64.AppImage Hifz-Windows-x64.zip Hifz-macOS.zip Hifz-iOS-unsigned.ipa Hifz-iOS-simulator.zip)
           sha256sum "${files[@]}" > SHA256SUMS
+          if ! draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Hifz ${TAG#v} · حفظ" --notes ""
+          elif [[ "$draft" != true ]]; then
+            # New files would no longer match the signed checksums.
+            echo "::error::$TAG is already published"
+            exit 1
+          fi
           gh release upload "$TAG" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

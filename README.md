@@ -35,7 +35,13 @@ Recognition is fallible. A word without a warning can still be incorrect. Hifz s
 
 ## Updates
 
-Open **Settings** from the chapter list to see your version. On Android, iOS, macOS, Windows and Linux, only **Check for updates** contacts GitHub. If a newer build is available, tap **Download** to open the matching file in your browser. The iOS device package needs signing and provisioning before installation.
+The native apps ask GitHub for the latest release once at launch. When a newer one exists, the chapter list shows **Update**. Open it and tap **Install**: the app downloads its build, checks it against the release's signed checksums and puts it in place.
+
+- **Android** shows its install prompt. The first time, allow Hifz to install apps when Android asks.
+- **macOS, Windows and Linux (AppImage)** replace themselves and restart.
+- **iOS** opens the download in your browser. The device package needs signing and provisioning before installation.
+
+If an install fails, Settings offers the download in your browser instead.
 
 The web app deploys from every push to `main`, so it has no version number. Settings shows the commit it was built from. It checks and saves verified updates in the background. Choose **Settings → Check for updates** to check manually. Tap **Apply & reload** when ready, or close all Hifz tabs and reopen the app.
 
@@ -117,7 +123,7 @@ The APK is at `build/outputs/apk/debug/Hifz-debug.apk`. The [toolchain file](rus
 
 Without Nix, install rustup, cargo-ndk 4.1.2, curl, JDK 17, Android SDK 36, build tools 35.0.0 and NDK 28.2.13676358. Set `ANDROID_HOME` and `ANDROID_NDK_HOME` and run the Gradle wrapper directly.
 
-The first build downloads checksum-pinned models, a reference and the page archive. Hifz decodes each original QPC V2 WOFF2 font as its page opens. Android grants Internet access at installation for the manual update check. Reading and recitation work offline from first launch. Tilawa telemetry is disabled.
+The first build downloads checksum-pinned models, a reference and the page archive. Hifz decodes each original QPC V2 WOFF2 font as its page opens. Android grants Internet access at installation for the update check, and permission to install the updates it downloads. Reading and recitation work offline from first launch. Tilawa telemetry is disabled.
 
 ## Manual reader preview
 
@@ -142,7 +148,15 @@ Rust tests check the controls, hint and correction logic, all 77,433 words, glyp
 
 ## Releases
 
-Publish a GitHub release or prerelease from a version tag such as `v1.2.0`. The [release workflow](.github/workflows/release.yml) tests the app, signs the APK on a separate runner and attaches the builds and `SHA256SUMS`. Manual runs produce downloadable workflow artifacts without changing releases.
+Push a version tag such as `v1.2.0`. The [release workflow](.github/workflows/release.yml) tests the app, signs the APK on a separate runner and attaches the builds and `SHA256SUMS` to a draft release. Manual runs produce downloadable workflow artifacts without changing releases.
+
+Then sign and publish the draft:
+
+```sh
+cargo run --locked -p xtask -- publish v1.2.0
+```
+
+This signs `v1.2.0` and `SHA256SUMS` with the Ed25519 key at `~/.config/hifz/release-key.pk8` (or `$HIFZ_RELEASE_KEY`), uploads `SHA256SUMS.sig` and publishes the release. The apps install only builds whose checksums carry this signature, so the key never goes to CI. Keep a backup of it. `cargo run -p xtask -- release-key` creates a new one and prints the public key for `src/update.rs`. Builds with the old key then need one browser download.
 
 | File | Platform |
 | --- | --- |

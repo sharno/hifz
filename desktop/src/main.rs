@@ -1,13 +1,14 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod audio;
+mod install;
 
 use hifz_desktop::engine;
 
 use anyhow::{Context, Result};
 use book::{Page, Surah, Verse};
 use crossbeam_channel::{Sender, bounded, unbounded};
-use hifz::{Host, Microphone, practice::Selection, ui};
+use hifz::{Host, Microphone, practice::Selection, ui, update::Installer};
 use std::{
     cell::Cell,
     env, fs,
@@ -20,6 +21,7 @@ struct Desktop {
     bookmark: PathBuf,
     requests: Sender<audio::Request>,
     stop: Cell<Option<Sender<()>>>,
+    updater: Option<install::Updater>,
 }
 
 impl Host for Desktop {
@@ -33,6 +35,9 @@ impl Host for Desktop {
     }
     fn microphone(&self) -> Option<&dyn Microphone> {
         Some(self)
+    }
+    fn installer(&self) -> Option<&dyn Installer> {
+        self.updater.as_ref().map(|u| u as &dyn Installer)
     }
 }
 
@@ -84,11 +89,16 @@ fn main() -> Result<()> {
         .join("com.sharno.hifz/bookmark.json");
     let (page, verse) = resume(&bookmark);
     let (requests, worker) = unbounded();
+    let updater = install::Updater::detect(&root, env::var_os("APPIMAGE").map(PathBuf::from));
+    if let Some(updater) = &updater {
+        updater.clean();
+    }
     let host = Desktop {
         root: root.clone(),
         bookmark,
         requests,
         stop: Cell::default(),
+        updater,
     };
     let app = ui::app(Box::new(host), page, verse)?;
     let handle = app.handle();
@@ -127,6 +137,7 @@ mod tests {
             bookmark: bookmark.clone(),
             requests,
             stop: Cell::default(),
+            updater: None,
         };
         let expected = (
             Page(22),

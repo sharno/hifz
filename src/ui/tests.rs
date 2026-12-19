@@ -13,6 +13,9 @@ impl Host for TestHost {
     fn microphone(&self) -> Option<&dyn crate::Microphone> {
         Some(self)
     }
+    fn installer(&self) -> Option<&dyn crate::update::Installer> {
+        None
+    }
 }
 impl crate::Microphone for TestHost {
     fn begin(&self, _: &Selection) -> Result<()> {

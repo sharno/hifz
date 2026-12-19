@@ -416,11 +416,12 @@ dependencies = [
 
 [[package]]
 name = "hifz"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "book",
  "jni 0.21.1",
+ "ring",
  "rune",
  "rune-text",
  "rune-time",
@@ -2474,6 +2475,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "book",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

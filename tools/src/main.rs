@@ -1,5 +1,6 @@
 mod apple;
 mod desktop;
+mod release;
 mod web;
 use anyhow::{Context, Result, bail, ensure};
 use book::{Chapter, Juz, Line, Location, Page, Rub, Section, Surah, Token, Verse};
@@ -391,6 +392,8 @@ fn main() -> Result<()> {
         Some("universal") => apple::macos(apple::Mac::Universal),
         Some("ios") => apple::ios(apple::Ios::Device),
         Some("simulator") => apple::ios(apple::Ios::Simulator),
+        Some("release-key") => release::key(),
+        Some("publish") => release::publish(&env::args().nth(2).context("usage: publish vX.Y.Z")?),
         Some("clip") => {
             fs::create_dir_all("build/generated/clip")?;
             fs::copy(clip()?, "build/generated/clip/yasin.wav")?;
@@ -398,7 +401,7 @@ fn main() -> Result<()> {
         }
         _ => {
             bail!(
-                "usage: cargo run -p xtask -- assets|host|clip|web|desktop|macos|universal|ios|simulator"
+                "usage: cargo run -p xtask -- assets|host|clip|web|desktop|macos|universal|ios|simulator|release-key|publish"
             )
         }
     }

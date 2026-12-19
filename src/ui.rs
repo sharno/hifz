@@ -254,7 +254,9 @@ pub fn app(host: Box<dyn Host>, page: Page, verse: Verse) -> Result<App<Reader>>
     spec.on_key = Some(shortcut);
     let app = App::new(spec);
     let language = Language::saved();
-    let state = Reader::load(host, page, verse, &app, language).context("opening the Mushaf")?;
+    let mut state =
+        Reader::load(host, page, verse, &app, language).context("opening the Mushaf")?;
+    state.check_for_updates();
     let app = app.with_state(state);
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "windows"))]
     let app = app.on_focus(|s, focused, _| {

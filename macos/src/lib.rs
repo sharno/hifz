@@ -1,11 +1,15 @@
 #![cfg(target_vendor = "apple")]
 
+#[cfg(target_os = "macos")]
+mod install;
+
 use anyhow::{Context, Result};
 use book::{Page, Surah, Verse};
 use hifz::{
     Host, Microphone,
     practice::{Event, Selection},
     ui,
+    update::Installer,
 };
 use std::{
     cell::OnceCell,
@@ -23,6 +27,8 @@ pub struct HifzHost {
 struct Apple {
     book: PathBuf,
     host: HifzHost,
+    #[cfg(target_os = "macos")]
+    bundle: Option<install::Bundle>,
 }
 
 impl Host for Apple {
@@ -35,6 +41,15 @@ impl Host for Apple {
     }
     fn microphone(&self) -> Option<&dyn Microphone> {
         Some(self)
+    }
+    #[cfg(target_os = "macos")]
+    fn installer(&self) -> Option<&dyn Installer> {
+        self.bundle.as_ref().map(|b| b as &dyn Installer)
+    }
+    // iOS installs only through signing tools, so the IPA opens in a browser.
+    #[cfg(not(target_os = "macos"))]
+    fn installer(&self) -> Option<&dyn Installer> {
+        None
     }
 }
 
@@ -66,6 +81,8 @@ fn run(host: HifzHost, page: u16, surah: u8, ayah: u16) -> Result<()> {
     let apple = Apple {
         book: bundle.join("book"),
         host,
+        #[cfg(target_os = "macos")]
+        bundle: install::Bundle::detect(&exe),
     };
     let app = ui::app(
         Box::new(apple),

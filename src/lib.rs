@@ -1,6 +1,7 @@
 mod page;
 pub mod practice;
 pub mod ui;
+pub mod update;
 use anyhow::Result;
 use book::{Page, Surah, Verse};
 use practice::Selection;
@@ -9,6 +10,8 @@ pub trait Host {
     fn read(&self, path: &str) -> Result<Vec<u8>>;
     fn save(&self, page: Page, verse: Verse) -> Result<()>;
     fn microphone(&self) -> Option<&dyn Microphone>;
+    /// Puts verified updates in place, when this build can replace itself.
+    fn installer(&self) -> Option<&dyn update::Installer>;
 }
 
 pub trait Microphone {
@@ -29,6 +32,9 @@ impl Host for Local {
         Ok(())
     }
     fn microphone(&self) -> Option<&dyn Microphone> {
+        None
+    }
+    fn installer(&self) -> Option<&dyn update::Installer> {
         None
     }
 }
