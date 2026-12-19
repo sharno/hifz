@@ -68,7 +68,7 @@ impl Reader {
 }
 
 #[test]
-fn a_page_recited_cleanly_turns_once_its_last_word_ripens_and_keeps_listening() -> Result<()> {
+fn a_page_turns_once_its_last_word_ripens_even_with_mistakes_and_keeps_listening() -> Result<()> {
     let state = Reader::new(Box::new(TestHost), Page(1), Verse::first(Surah(1)))?;
     let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
     rt.frame(0.);
@@ -101,6 +101,23 @@ fn a_page_recited_cleanly_turns_once_its_last_word_ripens_and_keeps_listening() 
         },
         start,
     );
+    rt.state.deliver(
+        Event::Checker(Verdict {
+            id: "slip".into(),
+            state: Check::Confirmed,
+            reason: Mistake::OmittedWord,
+            confidence: 0.95,
+            madd: None,
+            location: book::Location {
+                surah: Surah(1),
+                ayah: 1,
+                word: 3,
+            },
+            due: false,
+        }),
+        start,
+    );
+    assert_eq!(rt.state.progress.marks.len(), 1);
     // Tilawa is on the last word, but it has not shown yet.
     assert!(matches!(rt.state.take, Take::Listening(..)));
     let labels = |r: &Reader| {

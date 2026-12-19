@@ -819,14 +819,11 @@ deliver now event app =
             ( next, Cmd.none )
 
 
-{-| A page recited without a mistake turns once its last word shows.
+{-| A page turns once its last word shows, mistakes or not.
 -}
 autoTurn : App -> ( App, Cmd Msg )
 autoTurn app =
     let
-        clean =
-            Practice.marked app.progress == []
-
         finished =
             Sheet.lastWord app.sheet
                 |> Maybe.map (Practice.shown app.sheet.selection app.progress)
@@ -834,7 +831,7 @@ autoTurn app =
     in
     case app.take of
         Listening _ _ _ ->
-            if clean && finished then
+            if finished then
                 step (TurnTo (app.sheet.data.number + 1)) app
 
             else

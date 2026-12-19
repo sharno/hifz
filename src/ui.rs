@@ -216,9 +216,8 @@ impl Reader {
             self.after_stop(action);
         } else if self.progress != before {
             self.redraw();
-            // A page recited without a mistake turns once its last word shows.
+            // A page turns once its last word shows, mistakes or not.
             if matches!(self.take, Take::Listening(..))
-                && self.progress.marks.is_empty()
                 && self
                     .page
                     .last_word()
