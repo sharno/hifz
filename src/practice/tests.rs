@@ -462,7 +462,7 @@ fn a_suspected_wrong_word_waits_for_the_verdict() {
     assert!(p.corrected(at(2)));
 }
 #[test]
-fn words_after_a_skip_wait_until_the_reciter_goes_back_or_stops() {
+fn words_after_a_skip_wait_until_the_reciter_stops_and_drop_when_they_go_back() {
     let sel = selection();
     let now = Instant::now();
     let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
@@ -481,14 +481,16 @@ fn words_after_a_skip_wait_until_the_reciter_goes_back_or_stops() {
         shown(&review, &sel),
         BTreeSet::from([at(1), at(4), at(5), at(6)])
     );
-    p.receive(listening, &sel, locked(at(2), at(4)), now);
+    p.receive(listening, &sel, locked(at(2), at(3)), now);
     p.receive(listening, &sel, skip(Check::Resolved), now);
-    // Word 4 was finished before going back; word 6 was cut off by it.
+    // Going back drops what was said past the skip: it has to be said again.
+    assert_eq!(shown(&p, &sel), BTreeSet::from([at(1), at(2)]));
+    assert!(!p.missing(at(2)));
+    p.receive(listening, &sel, locked(at(3), at(5)), now);
     assert_eq!(
         shown(&p, &sel),
-        BTreeSet::from([at(1), at(2), at(3), at(4), at(5)])
+        BTreeSet::from([at(1), at(2), at(3), at(4)])
     );
-    assert!(!p.missing(at(2)));
 }
 #[test]
 fn one_missed_word_does_not_hold_the_page() {

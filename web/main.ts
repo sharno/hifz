@@ -243,7 +243,41 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | und
   })]);
 }
 
+/** Keeps the screen on through a take, and for five minutes after it or the last touch. */
+function stayAwake() {
+  type Awake = {state: "asleep"} | {state: "listening"} | {state: "idle", timer: number};
+  let awake: Awake = {state: "asleep"};
+  let lock: Promise<WakeLockSentinel | undefined> | undefined;
+  const acquire = () => {
+    if (lock) return;
+    const pending: Promise<WakeLockSentinel | undefined> | undefined = navigator.wakeLock?.request("screen").then(sentinel => {
+      sentinel.addEventListener("release", () => { if (lock === pending) lock = undefined; }, {once: true});
+      return sentinel;
+    }, () => { if (lock === pending) lock = undefined; return undefined; });
+    lock = pending;
+  };
+  const release = () => {
+    const held = lock;
+    lock = undefined;
+    void held?.then(sentinel => sentinel?.release());
+  };
+  const settle = (next: Awake) => {
+    if (awake.state === "idle") clearTimeout(awake.timer);
+    awake = next;
+    if (next.state === "asleep") release();
+    else acquire();
+  };
+  const idle = () => settle({state: "idle", timer: window.setTimeout(() => settle({state: "asleep"}), 5 * 60_000)});
+  const touched = () => { if (awake.state !== "listening") idle(); };
+  for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, touched, {passive: true});
+  // The browser drops the lock while the page is hidden.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && awake.state !== "asleep") acquire(); });
+  idle();
+  return {listening: () => settle({state: "listening"}), finished: idle};
+}
+
 function recitation(ports: Ports, engine: ReturnType<typeof recitationFiles>) {
+  const screen = stayAwake();
   let active: AbortController | undefined;
   const send = (event: unknown) => ports.recitation.send({now: performance.now(), event});
   const lifecycle = (type: "loading" | "starting" | "listening" | "finished" | "denied" | "failed") => send({type});
@@ -295,6 +329,7 @@ function recitation(ports: Ports, engine: ReturnType<typeof recitationFiles>) {
   ports.begin.subscribe(({surah, first, last}) => {
     const controller = new AbortController();
     active = controller;
+    screen.listening();
     listen({surah, fromAyah: first, toAyah: last}, controller.signal)
       .then(() => lifecycle("finished"), async (error: unknown) => {
         if (controller.signal.aborted) return lifecycle("finished");
@@ -303,7 +338,11 @@ function recitation(ports: Ports, engine: ReturnType<typeof recitationFiles>) {
         const denied = (error instanceof MicrophoneError && error.reason === "denied")
           || (error instanceof DOMException && error.name === "NotAllowedError");
         lifecycle(denied ? "denied" : "failed");
-      }).finally(() => { if (active === controller) active = undefined; });
+      }).finally(() => {
+        if (active !== controller) return;
+        active = undefined;
+        screen.finished();
+      });
   });
 }
 

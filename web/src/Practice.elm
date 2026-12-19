@@ -326,8 +326,8 @@ emptyProgress =
 
 
 {-| Whether the page shows this word as recited. While live, the page fills
-in reading order: words recited after a skipped passage wait until the
-reciter goes back or stops, so nothing flashes up and hides again.
+in reading order: words recited after a skipped passage stay hidden. They
+show if the reciter stops there, and are dropped if they go back.
 -}
 shown : Selection -> Progress -> Location -> Bool
 shown sel p at =
@@ -541,9 +541,23 @@ follow sel now hit p =
             sel.words
                 |> List.map (Tuple.second >> key)
                 |> List.filter (\k -> k >= key hit.spanStart && k < key hit.word && k >= key sel.recall)
+
+        -- Going back into a skipped passage restarts the recitation there: what
+        -- was said past the skip has to be said again, in order.
+        kept =
+            case frontier sel p of
+                Just end ->
+                    if key hit.spanStart < key end then
+                        Set.filter (\k -> k < key end) p.recited
+
+                    else
+                        p.recited
+
+                Nothing ->
+                    p.recited
     in
     { p
-        | recited = Set.union p.recited (Set.fromList run)
+        | recited = Set.union kept (Set.fromList run)
         , saying =
             case p.saying of
                 Just saying ->

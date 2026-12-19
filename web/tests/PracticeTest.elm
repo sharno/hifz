@@ -431,7 +431,7 @@ suite =
                     , \_ -> Expect.equal True (Practice.corrected (run selection [ Tilawa.Finished ] resolved) (at 2))
                     ]
                     ()
-        , test "words after a skip wait until the reciter goes back or stops" <|
+        , test "words after a skip wait until the reciter stops and drop when they go back" <|
             \_ ->
                 let
                     skip state =
@@ -441,7 +441,10 @@ suite =
                         run selection [ locked (at 1) (at 2), locked (at 4) (at 6), skip Confirmed ] Practice.emptyProgress
 
                     back =
-                        run selection [ locked (at 2) (at 4), skip Resolved ] skipped
+                        run selection [ locked (at 2) (at 3), skip Resolved ] skipped
+
+                    again =
+                        run selection [ locked (at 3) (at 5) ] back
                 in
                 Expect.all
                     [ \_ -> Expect.equal [ at 1 ] (shown selection skipped)
@@ -450,9 +453,10 @@ suite =
                     , \_ -> Expect.equal [ 2, 3 ] (List.filter (at >> Practice.missing skipped) (List.range 1 6))
                     , \_ -> Expect.equal [ at 1, at 4, at 5, at 6 ] (shown selection (run selection [ Tilawa.Finished ] skipped))
 
-                    -- Word 4 was finished before going back; word 6 was cut off by it.
-                    , \_ -> Expect.equal [ at 1, at 2, at 3, at 4, at 5 ] (shown selection back)
+                    -- Going back drops what was said past the skip: it has to be said again.
+                    , \_ -> Expect.equal [ at 1, at 2 ] (shown selection back)
                     , \_ -> Expect.equal False (Practice.missing back (at 2))
+                    , \_ -> Expect.equal [ at 1, at 2, at 3, at 4 ] (shown selection again)
                     ]
                     ()
         , test "one missed word does not hold the page" <|

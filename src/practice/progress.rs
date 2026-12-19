@@ -56,8 +56,8 @@ pub struct Progress {
 
 impl Progress {
     /// Whether the page shows this word as recited. While live, the page fills
-    /// in reading order: words recited after a skipped passage wait until the
-    /// reciter goes back or stops, so nothing flashes up and hides again.
+    /// in reading order: words recited after a skipped passage stay hidden. They
+    /// show if the reciter stops there, and are dropped if they go back.
     pub fn shown(&self, sel: &Selection, at: Location) -> bool {
         self.said(at)
             && !self.suspected.values().any(|loc| *loc == at)
@@ -166,6 +166,11 @@ impl Progress {
     // and the word it ends in is still being said.
     fn follow(&mut self, sel: &Selection, hit: &Candidate, now: Instant) {
         let Span { start, .. } = hit.span;
+        // Going back into a skipped passage restarts the recitation there: what
+        // was said past the skip has to be said again, in order.
+        if let Some(end) = self.frontier(sel).filter(|end| start < *end) {
+            self.recited.retain(|at| *at < end);
+        }
         self.recited.extend(
             sel.words
                 .iter()

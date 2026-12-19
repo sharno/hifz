@@ -6,10 +6,14 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.view.WindowManager
 import dev.rune.RuneActivity
 import dev.tilawa.Passage
 import dev.tilawa.Tilawa
+import dev.tilawa.TilawaEvent
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import java.io.File
@@ -22,6 +26,8 @@ class MainActivity : RuneActivity() {
     private var recording: CompletableDeferred<Unit>? = null
     private var engine: Tilawa? = null
     private val installer = Installer(this, scope) { why -> declined(why == Installer.Declined.Cancelled) }
+    private val handler = Handler(Looper.getMainLooper())
+    private val sleep = Runnable { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
 
     private external fun attach(page: Int, surah: Int, ayah: Int)
     private external fun deliver(json: String)
@@ -33,6 +39,19 @@ class MainActivity : RuneActivity() {
         attach(bookmark.getInt("page", 1), bookmark.getInt("surah", 1), bookmark.getInt("ayah", 1))
         super.onCreate(savedInstanceState)
         installer.register()
+        stayAwake()
+    }
+
+    /** Keeps the screen on through a take, and for five minutes after it or the last touch. */
+    private fun stayAwake() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        handler.removeCallbacks(sleep)
+        if (recording == null) handler.postDelayed(sleep, 5 * 60_000L)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        stayAwake()
     }
 
     // Called by the Rune UI on Android's main thread. The Rust core downloads
@@ -50,6 +69,7 @@ class MainActivity : RuneActivity() {
     fun begin(surah: Int, first: Int, last: Int) {
         val stop = CompletableDeferred<Unit>()
         recording = stop
+        stayAwake()
         scope.launch {
             try {
                 if (!requestMic()) {
@@ -72,6 +92,7 @@ class MainActivity : RuneActivity() {
                 deliver("""{"type":"failed"}""")
             } finally {
                 recording = null
+                stayAwake()
             }
         }
     }
@@ -92,13 +113,19 @@ class MainActivity : RuneActivity() {
                     }
                 }
                 for (samples in blocks) {
-                    session.pushAudio(samples).forEach { deliver(it.json) }
+                    session.pushAudio(samples).forEach(::report)
                 }
-                session.end().forEach { deliver(it.json) }
+                session.end().forEach(::report)
             }
         } finally {
             session.dispose()
         }
+    }
+
+    // Logged so a take on a phone can be diagnosed with `adb logcat -s Tilawa`.
+    private fun report(event: TilawaEvent) {
+        Log.d("Tilawa", event.json)
+        deliver(event.json)
     }
 
     private suspend fun capture(stop: Deferred<Unit>, blocks: Channel<FloatArray>) {
@@ -140,6 +167,7 @@ class MainActivity : RuneActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(sleep)
         scope.cancel()
         installer.unregister()
         detach()
