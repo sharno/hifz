@@ -277,8 +277,8 @@ impl Reader {
         }));
         let styles = choices(
             [
-                (PageStyle::Full, lang.pick("Full page", "صفحة كاملة")),
-                (PageStyle::Compact, lang.pick("Compact page", "صفحة مختصرة")),
+                (PageStyle::Full, lang.pick("Mushaf page", "صفحة المصحف")),
+                (PageStyle::Compact, lang.pick("Larger text", "خط أكبر")),
             ]
             .map(|(choice, title)| Choice {
                 key: choice.code(),
@@ -297,11 +297,17 @@ impl Reader {
             .w_full()
             .h_full()
             .center()
-            .gap(((height - 273.) / 6.).clamp(2., 18.))
+            .gap(((height - 291.) / 7.).clamp(2., 18.))
             // Takes the free space so every control sits within thumb reach.
             .child(el().grow(1.))
             .child(label(lang.pick("Settings", "الإعدادات"), 20., 600., PINE))
             .child(languages)
+            .child(label(
+                lang.pick("Page style", "شكل الصفحة"),
+                14.,
+                500.,
+                MUTED,
+            ))
             .child(styles)
             .child(label(
                 format!("{}  {CURRENT}", lang.pick("Hifz", "حفظ")),

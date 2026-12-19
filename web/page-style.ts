@@ -19,8 +19,8 @@ export function pageStyleControl(full: HTMLButtonElement, compact: HTMLButtonEle
   const buttons = [[full, "full"], [compact, "compact"]] as const;
   let chosen: PageStyle | null = null;
   function render() {
-    full.textContent = local("Full page", "صفحة كاملة");
-    compact.textContent = local("Compact page", "صفحة مختصرة");
+    full.textContent = local("Mushaf page", "صفحة المصحف");
+    compact.textContent = local("Larger text", "خط أكبر");
     const current = chosen ?? shown();
     for (const [button, style] of buttons) button.setAttribute("aria-pressed", String(style === current));
   }

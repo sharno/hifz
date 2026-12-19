@@ -677,3 +677,37 @@ fn tablets_get_the_full_page_and_phones_can_choose_it_in_settings() -> Result<()
     assert!(header.iter().all(|key| rt.find(key).is_some()));
     Ok(())
 }
+
+#[test]
+fn settings_fit_a_small_phone_in_both_languages() -> Result<()> {
+    let (w, h) = (320., 569.);
+    let state = Reader::new(Box::new(TestHost), Page(1), Verse::first(Surah(1)))?;
+    let mut rt = Runtime::new(state, view, (w, h), Env::new(false, 2.));
+    rt.frame(0.);
+    tap(&mut rt, "settings", 0.05)?;
+    for language in [Language::English, Language::Arabic] {
+        rt.update(|s, _| s.language = Some(language));
+        rt.frame(0.1);
+        let elements = rt.elements();
+        let rects: Vec<_> = ["en", "ar", "full", "compact", "check-updates", "back"]
+            .iter()
+            .map(|key| {
+                elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(*key))
+                    .map(|el| el.rect)
+                    .context("missing setting")
+            })
+            .collect::<Result<_>>()?;
+        assert!(
+            rects
+                .iter()
+                .all(|[x, y, rw, rh]| *x >= 0. && *y >= 0. && x + rw <= w && y + rh <= h)
+        );
+        // Rows go top to bottom without overlapping.
+        assert!(rects.windows(2).all(|pair| pair[0][1] <= pair[1][1]));
+        assert!(rects[2][1] >= rects[0][1] + rects[0][3]);
+        assert!(rects[4][1] >= rects[2][1] + rects[2][3]);
+    }
+    Ok(())
+}
