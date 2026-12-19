@@ -27,6 +27,17 @@ enum Screen {
     Settings,
 }
 
+impl Screen {
+    /// Where Back leads. Every screen names it, so a new one can't forget:
+    /// only the root returns `None`, and Back there leaves the app.
+    fn parent(self) -> Option<Screen> {
+        match self {
+            Screen::Picker => None,
+            Screen::Reader | Screen::Settings => Some(Screen::Picker),
+        }
+    }
+}
+
 pub struct Reader {
     host: Box<dyn Host>,
     /// The shared part of the glyph archive, read once.
@@ -81,6 +92,22 @@ impl Reader {
     }
     fn chapter(&self, s: Surah) -> Option<&Chapter> {
         self.chapters.iter().find(|c| c.number == s)
+    }
+    /// System Back and Escape: stop a running take first, then go up a screen.
+    /// Returns false at the root, where the platform handles Back.
+    fn back(&mut self) -> bool {
+        if self.screen == Screen::Reader && self.take.active() {
+            self.finish(AfterStop::Review);
+            return true;
+        }
+        match self.screen.parent() {
+            Some(parent) => {
+                self.swipe = Swipe::Idle;
+                self.screen = parent;
+                true
+            }
+            None => false,
+        }
     }
     fn show_picker(&mut self) {
         self.swipe = Swipe::Idle;
@@ -231,9 +258,7 @@ impl Reader {
 
 fn shortcut(s: &mut Reader, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match (s.screen, &ev.key) {
-        (Screen::Settings, Key::Escape) => s.show_picker(),
-        (Screen::Reader, Key::Escape) if s.take.active() => s.finish(AfterStop::Review),
-        (Screen::Reader, Key::Escape) => s.show_picker(),
+        (Screen::Reader | Screen::Settings, Key::Escape) => return s.back(),
         (Screen::Picker, Key::Escape) if !s.query.text.is_empty() => {
             tx.blur();
             s.query.clear();

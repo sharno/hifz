@@ -1,5 +1,5 @@
 use super::*;
-use rune::{Env, Runtime, TouchPhase};
+use rune::{BackGestureEvent, Env, Runtime, TouchPhase};
 
 struct TestHost;
 
@@ -141,6 +141,33 @@ fn a_page_turns_once_its_last_word_ripens_even_with_mistakes_and_keeps_listening
     );
     assert_eq!(rt.state.page.number, Page(2));
     assert_eq!(rt.state.take, Take::Preparing);
+    Ok(())
+}
+
+#[test]
+fn back_goes_up_one_screen_and_leaves_the_app_only_from_the_menu() -> Result<()> {
+    let state = Reader::new(Box::new(TestHost), Page(1), Verse::first(Surah(1)))?;
+    let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
+    rt.frame(0.);
+    // The menu is the root: Back is left to the platform.
+    assert!(!rt.back_gesture(BackGestureEvent::Committed));
+    tap(&mut rt, "settings", 0.05)?;
+    assert!(rt.state.screen == Screen::Settings);
+    assert!(rt.back_gesture(BackGestureEvent::Committed));
+    rt.frame(0.1);
+    assert!(rt.state.screen == Screen::Picker);
+    tap(&mut rt, "resume", 0.05)?;
+    tap(&mut rt, "recite", 0.05)?;
+    rt.state.hear(Event::Listening);
+    // Back first stops a take, then leaves the page.
+    assert!(rt.back_gesture(BackGestureEvent::Committed));
+    rt.frame(0.1);
+    assert!(rt.state.screen == Screen::Reader);
+    assert!(matches!(rt.state.take, Take::Finishing(AfterStop::Review)));
+    rt.state.hear(Event::Finished);
+    assert!(rt.back_gesture(BackGestureEvent::Committed));
+    rt.frame(0.1);
+    assert!(rt.state.screen == Screen::Picker);
     Ok(())
 }
 
@@ -437,6 +464,14 @@ fn reader_keeps_controls_within_thumb_reach_in_both_languages() -> Result<()> {
         for locale in ["en", "ar"] {
             rt.set_languages([locale]);
             rt.frame(0.);
+            let (settings, resume) = (
+                rt.find("settings").context("settings")?.0,
+                rt.find("resume").context("resume")?.0,
+            );
+            assert!(
+                settings < resume,
+                "{locale} {w}: settings {settings} resume {resume}"
+            );
             tap(&mut rt, "resume", 0.01)?;
             let at = |key| rt.find(key).context("missing reader control");
             let (recite, bottom) = at("recite")?;

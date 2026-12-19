@@ -2030,12 +2030,14 @@ picker app =
             else
                 ( "Settings", "الإعدادات" )
 
+        -- Settings stays left and Continue right in both languages, within thumb reach.
         header =
-            div [ A.class "header" ]
-                [ span [ A.class "brand" ] [ text (pick language "Hifz" "حفظ") ]
-                , button [ A.class "settings", A.classList [ ( "update", app.updateReady ) ], E.onClick Settings ] [ text (pick language settingsEn settingsAr) ]
+            div [ A.class "header", A.dir "ltr" ]
+                [ span [ A.class "brand", A.dir (I18n.dir language) ] [ text (pick language "Hifz" "حفظ") ]
+                , button [ A.class "settings", A.classList [ ( "update", app.updateReady ) ], A.dir (I18n.dir language), E.onClick Settings ] [ text (pick language settingsEn settingsAr) ]
                 , button
                     [ A.class "resume"
+                    , A.dir (I18n.dir language)
                     , A.attribute "aria-label"
                         (pick language
                             ("Continue " ++ name ++ ", page " ++ String.fromInt app.sheet.data.number ++ ", ayah " ++ String.fromInt sel.first)

@@ -279,12 +279,14 @@ pub(super) fn picker(
         .chapter(selection.surah)
         .map_or(lang.pick("Mushaf", "المصحف"), |c| lang.chapter(c));
     let resume = format!("{name}  {}:{}", selection.surah.0, selection.first);
-    let header =
-        row()
-            .center_y()
-            .w_full()
-            .px(5.)
-            .child(label(lang.pick("Hifz", "حفظ"), 20., 700., PINE));
+    // Settings stays left and Continue right in both languages, within thumb
+    // reach. Only text follows the locale.
+    let header = row()
+        .dir(rune::Direction::Ltr)
+        .center_y()
+        .w_full()
+        .px(5.)
+        .child(label(lang.pick("Hifz", "حفظ"), 20., 700., PINE));
     let update = s.updates.available();
     let (en, ar) = if update {
         ("Update", "تحديث")

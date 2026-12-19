@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "hifz"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2024"
 publish = false
 
@@ -41,6 +41,11 @@ opt-level = 1
 
 [profile.release]
 strip = true
+# The APK stores libhifz.so uncompressed: LTO with size optimization cuts it
+# from 30 MB to 22 MB. Recognition runs in ONNX Runtime, not this code.
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
 
 [profile.test.package.hifz]
 opt-level = 2

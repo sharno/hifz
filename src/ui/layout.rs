@@ -1,5 +1,6 @@
 //! The reader screen: the page, its toolbar, and how both fit the window.
 use super::*;
+use rune::BackGestureEvent;
 
 pub(super) fn label(value: impl Into<String>, size: f32, weight: f32, color: u32) -> El {
     text(value.into())
@@ -256,6 +257,17 @@ pub fn view(s: &Reader, cx: &mut Cx<Reader>) -> El {
             picker(s, width, height, cx.keyboard_inset() > 0., lang).key("menu-screen")
         }
         Screen::Settings => s.settings(lang, height).key("settings-screen"),
+    };
+    // Android 13+ delivers system Back only to a screen with a handler. The
+    // root has none, so Back there leaves the app as usual.
+    let body = match s.screen.parent() {
+        Some(_) => body.on_back_gesture(|s: &mut Reader, event, _| match event {
+            BackGestureEvent::Committed => s.back(),
+            BackGestureEvent::Started { .. }
+            | BackGestureEvent::Progressed { .. }
+            | BackGestureEvent::Cancelled => true,
+        }),
+        None => body,
     };
     col()
         // Rune otherwise keeps the outgoing screen and scroll rows mounted

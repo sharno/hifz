@@ -3,7 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application android:label="Hifz" android:icon="@drawable/hifz_mark"
-        android:allowBackup="false" android:theme="@style/AppTheme">
+        android:allowBackup="false" android:theme="@style/AppTheme"
+        android:enableOnBackInvokedCallback="true">
         <activity android:name=".MainActivity" android:exported="true"
             android:windowSoftInputMode="adjustNothing"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation|density|fontScale|locale|layoutDirection">
