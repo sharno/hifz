@@ -297,6 +297,8 @@ impl Reader {
             .h_full()
             .center()
             .gap(((height - 225.) / 5.).clamp(2., 18.))
+            // Takes the free space so every control sits within thumb reach.
+            .child(el().grow(1.))
             .child(label(lang.pick("Settings", "الإعدادات"), 20., 600., PINE))
             .child(languages)
             .child(label(

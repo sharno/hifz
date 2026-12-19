@@ -359,7 +359,10 @@ pub(super) fn picker(
         .w_full()
         .h_full()
         .gap(if height < 340. { 6. } else { 10. })
-        .pt(if cfg!(target_os = "macos") { 22. } else { 0. });
+        .pt(if cfg!(target_os = "macos") { 22. } else { 0. })
+        .child(results.w_full());
+    // Controls sit under the list, within thumb reach; the search stays lowest
+    // so it rides on top of the keyboard.
     let body = if keyboard_open && height < 220. {
         body
     } else if height < 340. && width >= 480. {
@@ -375,7 +378,7 @@ pub(super) fn picker(
     } else if keyboard_open && height < 305. {
         body.child(tabs)
     } else {
-        body.child(header).child(tabs)
+        body.child(tabs).child(header)
     };
-    body.child(results.w_full()).child(bar.w_full())
+    body.child(bar.w_full())
 }

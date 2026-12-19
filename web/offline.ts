@@ -244,7 +244,6 @@ export function offlineControls(host: Host, installer: Installer) {
 
   let message: Translation | undefined;
   function render() {
-    close.setAttribute("aria-label", local("Close", "إغلاق"));
     progress.setAttribute("aria-label", local("Offline download", "تنزيل للاستخدام بلا إنترنت"));
     reason.textContent = message ? local(...message) : "";
     updates.render();

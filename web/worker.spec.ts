@@ -29,7 +29,7 @@ test("an app update waits for consent, reloads and still opens offline", async (
     await page.goto("http://127.0.0.1:" + address.port);
     await expect(page.locator("#startup")).toHaveCount(0);
     const update = page.locator("#update");
-    await page.touchscreen.tap(100, 32);
+    await page.getByRole("button", {name: "Settings"}).tap();
     await expect(page.locator("dialog")).toBeVisible();
     await expect(page.locator("#version")).toHaveText(/Hifz [0-9a-f]{7}/, {useInnerText: true});
     await expect(page.locator("#save")).toBeVisible();
@@ -44,7 +44,7 @@ test("an app update waits for consent, reloads and still opens offline", async (
     await page.context().setOffline(true);
     await page.reload();
     await expect(page.locator("#startup")).toHaveCount(0);
-    await page.touchscreen.tap(100, 32);
+    await page.getByRole("button", {name: "Settings"}).tap();
     await expect(page.locator("#save")).toBeVisible();
     await update.click();
     await expect(page.locator("#update-status")).toContainText("Try again");

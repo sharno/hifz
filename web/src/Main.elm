@@ -1996,10 +1996,11 @@ picker app =
                        )
                 )
     in
+    -- Controls sit under the list, within thumb reach.
     div [ A.class "picker" ]
-        [ header
+        [ Keyed.node "div" [ A.class "results" ] [ ( tabKey app.tab ++ "-" ++ query, results app query ) ]
         , tabs
-        , Keyed.node "div" [ A.class "results" ] [ ( tabKey app.tab ++ "-" ++ query, results app query ) ]
+        , header
         , search
         ]
 
