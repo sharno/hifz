@@ -95,9 +95,15 @@ pub fn build() -> Result<()> {
         .into_iter()
         .filter(|f| !f.path.starts_with("notices/"))
         .partition::<Vec<_>, _>(|f| {
-            ["book/pages/", "reference/", "models/", "ort/"]
-                .iter()
-                .any(|prefix| f.path.starts_with(prefix))
+            [
+                "book/pages/",
+                "book/glyphs/",
+                "reference/",
+                "models/",
+                "ort/",
+            ]
+            .iter()
+            .any(|prefix| f.path.starts_with(prefix))
         });
     write_index("offline", offline)?;
 

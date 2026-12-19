@@ -196,18 +196,48 @@ fn assets() -> Result<()> {
     prepare_assets(None)
 }
 
+/// The book with the original QPC V2 page fonts beside each page's JSON,
+/// the input mushaf-glyphs builds its archive from. Hifz itself draws pages
+/// from that archive.
+fn fonts() -> Result<()> {
+    prepare_assets(None)?;
+    let output = Path::new("build/generated/fonts/pages");
+    fs::create_dir_all(output)?;
+    let mut archive = zip::ZipArchive::new(fs::File::open(layout()?)?)?;
+    for n in 1..=604 {
+        let mut font = Vec::new();
+        archive
+            .by_name(&format!("mushaf-layout-{REV}/fonts/QPC2/p{n:03}.woff2"))?
+            .read_to_end(&mut font)?;
+        fs::write(output.join(format!("{n}.woff2")), font)?;
+        fs::copy(
+            Path::new(OUTPUT).join(format!("pages/{n}.json")),
+            output.join(format!("{n}.json")),
+        )?;
+    }
+    Ok(())
+}
+
+fn layout() -> Result<PathBuf> {
+    download(
+        "mushaf.zip",
+        &format!("https://codeload.github.com/zonetecde/mushaf-layout/zip/{REV}"),
+        "802fc02de2f640e7e9e3f7572f42a3248e174f8c7a96a0f523e13dd017f15d67",
+    )
+}
+
 fn prepare_assets(site: Option<&Path>) -> Result<()> {
     let output = Path::new(OUTPUT);
+    // Earlier builds put page fonts here; hosts bundle the whole folder.
+    if output.join("pages").exists() {
+        fs::remove_dir_all(output.join("pages"))?;
+    }
     fs::create_dir_all(output.join("pages"))?;
     // Native and web builds can run together. A concurrent copy can truncate
     // the shared reference while we are reading it to align the pages.
     let lock = fs::File::create("build/generated/book.lock")?;
     lock.lock()?;
-    let zip = download(
-        "mushaf.zip",
-        &format!("https://codeload.github.com/zonetecde/mushaf-layout/zip/{REV}"),
-        "802fc02de2f640e7e9e3f7572f42a3248e174f8c7a96a0f523e13dd017f15d67",
-    )?;
+    let zip = layout()?;
     let mut archive = zip::ZipArchive::new(fs::File::open(zip)?)?;
     let mut read = |name: &str| -> Result<Vec<u8>> {
         let mut data = Vec::new();
@@ -291,11 +321,8 @@ fn prepare_assets(site: Option<&Path>) -> Result<()> {
             output.join(format!("pages/{n}.json")),
             serde_json::to_vec(&lines)?,
         )?;
-        fs::write(
-            output.join(format!("pages/{n}.woff2")),
-            read(&format!("fonts/QPC2/p{n:03}.woff2"))?,
-        )?;
     }
+    glyphs(output)?;
     ensure!(
         alignment.remaining.is_empty()
             && alignment.chapters.len() == 114
@@ -317,6 +344,31 @@ fn prepare_assets(site: Option<&Path>) -> Result<()> {
     if let Some(site) = site {
         web::copy_files(output, &site.join("book"))?;
         web::copy_files(&output.join("pages"), &site.join("book/pages"))?;
+        web::copy_files(&output.join("glyphs"), &site.join("book/glyphs"))?;
+    }
+    Ok(())
+}
+
+/// The page outlines: a Mushaf Glyphs archive of the QPC V2 page fonts,
+/// split into the shared stream and one stream per page so a reader fetches
+/// only the pages it shows.
+fn glyphs(output: &Path) -> Result<()> {
+    let archive = fs::read(download(
+        "mushaf-glyphs-faithful.mpa",
+        "https://github.com/sharno/hifz/releases/download/glyphs-faithful-1/mushaf-glyphs-faithful.mpa",
+        "926a1ee5503506008195872b5b419f5f2a2a9aefdee0f6d55f31233f15a08b2f",
+    )?)?;
+    let (shared, pages) = book::glyphs::split(&archive)?;
+    ensure!(
+        pages.len() == 604,
+        "Glyph archive has {} pages",
+        pages.len()
+    );
+    let directory = output.join("glyphs");
+    fs::create_dir_all(&directory)?;
+    fs::write(directory.join("shared.bin"), shared)?;
+    for (n, page) in (1..).zip(pages) {
+        fs::write(directory.join(format!("{n}.bin")), page)?;
     }
     Ok(())
 }
@@ -385,6 +437,7 @@ fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
         Some("host") => host(),
         Some("assets") => assets(),
+        Some("fonts") => fonts(),
         Some("web") => web::build(),
         Some("replay") => replay::stage(),
         Some("release-key") => release::key(),
@@ -395,7 +448,9 @@ fn main() -> Result<()> {
             Ok(())
         }
         _ => {
-            bail!("usage: cargo run -p xtask -- assets|host|clip|web|replay|release-key|publish")
+            bail!(
+                "usage: cargo run -p xtask -- assets|fonts|host|clip|web|replay|release-key|publish"
+            )
         }
     }
 }

@@ -38,7 +38,7 @@ impl Reader {
             let previous = std::mem::replace(&mut self.page, *next);
             self.swipe = Swipe::Turning(Box::new(previous));
         } else {
-            self.page = Sheet::load(self.host.as_ref(), page, verse, self.display)?;
+            self.page = Sheet::load(self.host.as_ref(), &self.glyphs, page, verse, self.display)?;
         }
         Ok(())
     }
@@ -81,7 +81,7 @@ impl Reader {
     }
 
     fn preview(&self, page: Page, dx: f32) -> Swipe {
-        match Sheet::load(self.host.as_ref(), page, None, self.display) {
+        match Sheet::load(self.host.as_ref(), &self.glyphs, page, None, self.display) {
             Ok(next) => Swipe::Dragging {
                 dx,
                 next: Box::new(next),

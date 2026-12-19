@@ -61,7 +61,7 @@ test("retries a dropped script and first page once", async ({page}) => {
 });
 
 test("a drag commits the adjacent page only on release", async ({page}) => {
-  const files = ["json", "woff2"].map(ext => page.waitForResponse("**/book/pages/2." + ext));
+  const files = ["pages/2.json", "glyphs/2.bin"].map(file => page.waitForResponse("**/book/" + file));
   await page.goto(site);
   await expectReader(page);
   await Promise.all(files);

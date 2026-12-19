@@ -31,7 +31,8 @@ async function serve(cache: Cache, file: Asset, required = false): Promise<Respo
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
-    const firstPage = offline.filter(file => file.path.startsWith("book/pages/1."));
+    const firstPage = offline.filter(file => file.path.startsWith("book/pages/1.")
+      || ["book/glyphs/shared.bin", "book/glyphs/1.bin"].includes(file.path));
     const saved = new Set((await cache.keys()).map(request => request.url));
     const pending = [...shell, ...firstPage].filter(file => !saved.has(key(file)));
     const clients = await self.clients.matchAll({includeUncontrolled: true});

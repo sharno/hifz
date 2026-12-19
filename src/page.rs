@@ -3,7 +3,10 @@ use crate::{
     practice::{Display, Progress, Selection},
 };
 use anyhow::{Context, Result, ensure};
-use book::{Line, Location, Page, Surah, Token};
+use book::{
+    Line, Location, Page, Surah, Token,
+    glyphs::{Contour, Glyphs, Segment},
+};
 use rune::Pixels;
 use tiny_skia::{Path, PathBuilder};
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
@@ -61,6 +64,24 @@ impl Shape {
         });
         Self::build(face, ids)
     }
+    /// A token from the glyph archive, in font units like a font's glyphs.
+    fn traced(advance: u32, contours: &[Contour]) -> Result<Self> {
+        let path = contours.iter().fold(PathBuilder::new(), |mut path, c| {
+            path.move_to(c.start.0, c.start.1);
+            for segment in &c.segments {
+                match *segment {
+                    Segment::Line((x, y)) => path.line_to(x, y),
+                    Segment::Quad((a, b), (x, y)) => path.quad_to(a, b, x, y),
+                }
+            }
+            path.close();
+            path
+        });
+        Ok(Self {
+            path: path.finish().context("empty outline")?,
+            advance: advance as f32,
+        })
+    }
     fn build(face: &Face, ids: impl IntoIterator<Item = Result<GlyphId>>) -> Result<Self> {
         let mut outline = Outline::default();
         for glyph in ids {
@@ -93,7 +114,12 @@ enum Content {
 }
 
 impl Content {
-    fn load(line: Line, face: &Face, host: &dyn Host) -> Result<Self> {
+    /// `traced` holds the next text rows' outlines from the glyph archive.
+    fn load(
+        line: Line,
+        traced: &mut impl Iterator<Item = Vec<(u32, Vec<Contour>)>>,
+        host: &dyn Host,
+    ) -> Result<Self> {
         Ok(match line {
             Line::Heading(s) => {
                 let bytes = host.read("titles.ttf")?;
@@ -106,21 +132,26 @@ impl Content {
                 &Face::parse(&host.read("basmala.ttf")?, 0)?,
                 &glyphs,
             )?),
-            Line::Text(tokens) => Self::Text(
-                tokens
-                    .into_iter()
-                    .map(|token| {
-                        let (glyphs, piece) = match token {
-                            Token::Marker(c) => (c.to_string(), Piece::Marker),
-                            Token::Word { glyphs, at, text } => (glyphs, Piece::Word(at, text)),
-                        };
-                        Ok(Run {
-                            shape: Shape::read(face, &glyphs)?,
-                            piece,
+            Line::Text(tokens) => {
+                let shapes = traced.next().context("missing glyph row")?;
+                ensure!(shapes.len() == tokens.len(), "glyph row length");
+                Self::Text(
+                    tokens
+                        .into_iter()
+                        .zip(shapes)
+                        .map(|(token, (advance, contours))| {
+                            let piece = match token {
+                                Token::Marker(_) => Piece::Marker,
+                                Token::Word { at, text, .. } => Piece::Word(at, text),
+                            };
+                            Ok(Run {
+                                shape: Shape::traced(advance, &contours)?,
+                                piece,
+                            })
                         })
-                    })
-                    .collect::<Result<_>>()?,
-            ),
+                        .collect::<Result<_>>()?,
+                )
+            }
         })
     }
     fn runs(&self) -> &[Run] {
@@ -205,6 +236,7 @@ impl Sheet {
     }
     pub fn load(
         host: &dyn Host,
+        glyphs: &Glyphs,
         number: Page,
         preferred: Option<book::Verse>,
         display: Display,
@@ -212,17 +244,17 @@ impl Sheet {
         ensure!((1..=604).contains(&number.0), "unknown page");
         let path = format!("pages/{}", number.0);
         let lines: Vec<Line> = serde_json::from_slice(&host.read(&format!("{path}.json"))?)?;
-        let font = rune_text::decode_woff2(&host.read(&format!("{path}.woff2"))?)
-            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        let face = Face::parse(&font, 0)?;
+        let traced = glyphs.page(&host.read(&format!("glyphs/{}.bin", number.0))?)?;
+        let mut rows = traced.outlines(number.0).into_iter();
         let content = lines
             .into_iter()
-            .map(|line| Content::load(line, &face, host))
+            .map(|line| Content::load(line, &mut rows, host))
             .collect::<Result<Vec<_>>>()?;
+        ensure!(rows.next().is_none(), "extra glyph rows");
         let words: Vec<_> = words(content.iter()).collect();
         let selection = Selection::new(&words, preferred).context("empty page")?;
         let step = if number.0 <= 2 { 178 } else { 124 };
-        let em = f32::from(face.units_per_em());
+        let em = f32::from(traced.em);
         let scale = (MEASURE / content.iter().map(Content::width).fold(0., f32::max))
             .min(step as f32 * 0.76 / em);
         let geometry = Geometry {
@@ -283,4 +315,114 @@ impl Sheet {
             .iter()
             .all(|row| row.styles == styles(&row.content, &self.selection, progress, display))
     }
+}
+
+/// Renders pages from the original fonts and from the glyph archive side by
+/// side. Run `cargo run -p xtask -- fonts` first.
+/// PAGES="3 226" cargo test -p hifz compare_glyphs -- --ignored
+#[cfg(test)]
+#[test]
+#[ignore]
+fn compare_glyphs() -> Result<()> {
+    use tiny_skia::{Pixmap, PixmapPaint, Transform};
+    struct Local;
+    impl Host for Local {
+        fn read(&self, path: &str) -> Result<Vec<u8>> {
+            Ok(std::fs::read(
+                std::path::Path::new("build/generated/book").join(path),
+            )?)
+        }
+        fn save(&self, _: Page, _: book::Verse) -> Result<()> {
+            Ok(())
+        }
+        fn microphone(&self) -> Option<&dyn crate::Microphone> {
+            None
+        }
+        fn installer(&self) -> Option<&dyn crate::update::Installer> {
+            None
+        }
+    }
+    let glyphs = Glyphs::open(&Local.read("glyphs/shared.bin")?)?;
+    let out = std::env::var("OUT").unwrap_or_else(|_| "build/compare".into());
+    std::fs::create_dir_all(&out)?;
+    for n in std::env::var("PAGES")?.split_whitespace() {
+        let n: u16 = n.parse()?;
+        let sheet = Sheet::load(&Local, &glyphs, Page(n), None, Display::Read)?;
+        let font = rune_text::decode_woff2(&std::fs::read(format!(
+            "build/generated/fonts/pages/{n}.woff2"
+        ))?)
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let face = Face::parse(&font, 0)?;
+        let lines: Vec<Line> = serde_json::from_slice(&Local.read(&format!("pages/{n}.json"))?)?;
+        let row_height = sheet.geometry.step + 2 * BLEED;
+        let mut page =
+            Pixmap::new(WIDTH * 3, row_height * sheet.rows.len() as u32).context("page")?;
+        page.fill(tiny_skia::Color::WHITE);
+        for (i, (row, line)) in sheet.rows.iter().zip(lines).enumerate() {
+            let original = match line {
+                Line::Text(tokens) => Content::Text(
+                    tokens
+                        .into_iter()
+                        .map(|t| {
+                            let glyphs = match t {
+                                Token::Marker(c) => c.to_string(),
+                                Token::Word { glyphs, .. } => glyphs,
+                            };
+                            Ok(Run {
+                                shape: Shape::read(&face, &glyphs)?,
+                                piece: Piece::Marker,
+                            })
+                        })
+                        .collect::<Result<_>>()?,
+                ),
+                Line::Heading(_) | Line::Basmala(_) => continue,
+            };
+            let (a, _) = sheet.geometry.raster(&original, &row.styles)?;
+            let (b, _) = sheet.geometry.raster(&row.content, &row.styles)?;
+            let y = (i as u32 * row_height) as i32;
+            let paint = PixmapPaint::default();
+            page.draw_pixmap(0, y, a.as_ref(), &paint, Transform::identity(), None);
+            page.draw_pixmap(
+                WIDTH as i32,
+                y,
+                b.as_ref(),
+                &paint,
+                Transform::identity(),
+                None,
+            );
+            // Red: only the original inks it. Blue: only the archive does.
+            let diff: Vec<u8> = a
+                .pixels()
+                .iter()
+                .zip(b.pixels())
+                .flat_map(|(p, q)| {
+                    let (x, y) = (p.alpha(), q.alpha());
+                    [
+                        255 - y.saturating_sub(x),
+                        255 - x.abs_diff(y),
+                        255 - x.saturating_sub(y),
+                        255,
+                    ]
+                })
+                .collect();
+            let diff = Pixmap::from_vec(
+                diff,
+                tiny_skia::IntSize::from_wh(WIDTH, row_height).context("size")?,
+            )
+            .context("diff")?;
+            page.draw_pixmap(
+                (2 * WIDTH) as i32,
+                y,
+                diff.as_ref(),
+                &paint,
+                Transform::identity(),
+                None,
+            );
+        }
+        std::fs::write(
+            format!("{out}/{n}-{}x{}.rgba", page.width(), page.height()),
+            page.data(),
+        )?;
+    }
+    Ok(())
 }

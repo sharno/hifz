@@ -46,10 +46,10 @@ type Piece
     | Word Location String
 
 
-{-| `draw` is the glyph string in drawing order. `advance` is its width per 1px of font size.
+{-| `path` is the outline in font units, y up, from the glyph archive. `advance` is its width per 1px of font size.
 -}
 type alias Run =
-    { draw : String, advance : Float, piece : Piece }
+    { path : String, advance : Float, piece : Piece }
 
 
 type
@@ -65,7 +65,7 @@ type alias Line =
 
 
 type alias PageData =
-    { number : Int, font : String, lines : List Line }
+    { number : Int, em : Float, lines : List Line }
 
 
 type alias Sheet =
@@ -86,7 +86,7 @@ inkDecoder =
 runDecoder : Decoder Run
 runDecoder =
     D.map3 Run
-        (D.field "draw" D.string)
+        (D.field "path" D.string)
         (D.field "advance" D.float)
         (D.oneOf
             [ D.map2 Word (D.field "at" Book.locationDecoder) (D.field "text" D.string)
@@ -108,7 +108,7 @@ pageDataDecoder : Decoder PageData
 pageDataDecoder =
     D.map3 PageData
         (D.field "number" D.int)
-        (D.field "font" D.string)
+        (D.field "em" D.float)
         (D.field "lines" (D.list lineDecoder))
 
 
@@ -616,19 +616,19 @@ viewRun sheet progress display g line top ( run, left, right ) =
             Svg.rect ([ A.x (f left), A.y (f top), A.width (f (right - left)), A.height (f g.step), A.fill "transparent", A.class "hit" ] ++ target) []
 
         text color =
-            Svg.text_
-                ([ A.x (f left)
-                 , A.y (f (cy + g.size * 0.34))
-                 , A.fontFamily sheet.data.font
-                 , A.fontSize (f g.size)
+            let
+                k =
+                    f (g.size / sheet.data.em)
+            in
+            Svg.path
+                ([ A.d run.path
+                 , A.transform ("translate(" ++ f left ++ " " ++ f (cy + g.size * 0.34) ++ ") scale(" ++ k ++ " -" ++ k ++ ")")
                  , A.fill color
                  , A.class "glyphs"
-                 , A.direction "ltr"
-                 , A.unicodeBidi "bidi-override"
                  ]
                     ++ target
                 )
-                [ Svg.text run.draw ]
+                []
 
         slot =
             case style of

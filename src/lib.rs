@@ -96,14 +96,16 @@ mod tests {
     fn every_page_and_opening() -> Result<()> {
         let chapters: Vec<book::Chapter> = serde_json::from_slice(&Local.read("chapters.json")?)?;
         assert_eq!(chapters.len(), 114);
+        let glyphs = book::glyphs::Glyphs::open(&Local.read("glyphs/shared.bin")?)?;
         let mut count = 0;
         for n in 1..=604 {
-            let page = page::Sheet::load(&Local, Page(n), None, practice::Display::Read)
+            let page = page::Sheet::load(&Local, &glyphs, Page(n), None, practice::Display::Read)
                 .with_context(|| format!("page {n}"))?;
             count += page.rows.iter().map(page::Row::word_count).sum::<usize>();
             for chapter in chapters.iter().filter(|c| c.page.0 == n) {
                 let sheet = page::Sheet::load(
                     &Local,
+                    &glyphs,
                     Page(n),
                     Some(Verse::first(chapter.number)),
                     practice::Display::Recall,

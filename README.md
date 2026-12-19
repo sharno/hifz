@@ -79,7 +79,7 @@ The APK is at `build/outputs/apk/debug/Hifz-debug.apk`. The [toolchain file](rus
 
 Without Nix, install rustup, cargo-ndk 4.1.2, curl, JDK 17, Android SDK 36, build tools 35.0.0 and NDK 28.2.13676358. Set `ANDROID_HOME` and `ANDROID_NDK_HOME` and run the Gradle wrapper directly.
 
-The first build downloads checksum-pinned models, a reference and the page archive. Hifz decodes each original QPC V2 WOFF2 font as its page opens. Android grants Internet access at installation for the update check, and permission to install the updates it downloads. Reading and recitation work offline from first launch. Tilawa telemetry is disabled.
+The first build downloads checksum-pinned models, a reference, the page layout and the glyph archive. Hifz draws pages from a [Mushaf Glyphs](https://github.com/sharno/mushaf-glyphs) archive of the QPC V2 page fonts: 16 MB in place of 98 MB of fonts. Its outlines stay within 1 display pixel of the fonts, and each page decodes alone, so the web fetches only the pages it shows. `cargo run --locked -p xtask -- fonts` writes the original page fonts beside each page's JSON in `build/generated/fonts`, the input Mushaf Glyphs builds its archive from. Android grants Internet access at installation for the update check, and permission to install the updates it downloads. Reading and recitation work offline from first launch. Tilawa telemetry is disabled.
 
 ## Manual reader preview
 
@@ -125,5 +125,5 @@ The repository secrets `HIFZ_KEYSTORE` and `HIFZ_STORE_PASSWORD` hold the base64
 - [Tanzil Quran Metadata](https://tanzil.net/docs/Quran_Metadata) supplies the 30 juz and 240 rubʿ boundaries. The offline index uses the opening words from the same reference as the verifier.
 
 - [Tilawa for Android](https://github.com/yazinsai/tilawa/tree/main/packages/tilawa-android) 2.5.1 pairs the v3 Full listener with the v5 word verifier. Pronunciation mode is enabled. ONNX Runtime is pinned to 1.24.3 because 1.32 crashed during model loading on the ARM64 API 35 emulator.
-- [Madina QPC V2 layout and fonts](https://github.com/zonetecde/mushaf-layout/tree/d826d1b6640483ae02707a050774e6b0665ffce2) provide the printed lines and calligraphy. Chapter names come from [Quran Foundation](https://api.quran.com/api/v4/chapters). The build aligns all 6,236 ayahs with the Tilawa reference derived from [Tanzil](https://tanzil.net).
+- [Madina QPC V2 layout and fonts](https://github.com/zonetecde/mushaf-layout/tree/d826d1b6640483ae02707a050774e6b0665ffce2) provide the printed lines and calligraphy. The [glyph archive](https://github.com/sharno/hifz/releases/tag/glyphs-faithful-1) is built from those fonts by [Mushaf Glyphs](https://github.com/sharno/mushaf-glyphs) with preset `faithful`. Chapter names come from [Quran Foundation](https://api.quran.com/api/v4/chapters). The build aligns all 6,236 ayahs with the Tilawa reference derived from [Tanzil](https://tanzil.net).
 - [Notices](src/main/assets/notices) include credits and third-party terms. The original font and data licenses apply to these assets.

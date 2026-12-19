@@ -1,4 +1,5 @@
 //! The format written by xtask and read by the offline reader.
+pub mod glyphs;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]

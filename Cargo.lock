@@ -61,6 +61,7 @@ name = "book"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -247,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "hifz"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "book",

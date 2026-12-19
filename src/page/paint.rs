@@ -123,6 +123,19 @@ impl Geometry {
         })
     }
     pub(super) fn draw(&self, content: &Content, styles: &[Look]) -> Result<(Pixels, String)> {
+        let (pix, label) = self.raster(content, styles)?;
+        // tiny-skia stores premultiplied colors, Rune expects straight RGBA.
+        let rgba = pix
+            .pixels()
+            .iter()
+            .flat_map(|pixel| {
+                let c = pixel.demultiply();
+                [c.red(), c.green(), c.blue(), c.alpha()]
+            })
+            .collect();
+        Ok((Pixels::from_rgba(pix.width(), pix.height(), rgba), label))
+    }
+    pub(super) fn raster(&self, content: &Content, styles: &[Look]) -> Result<(Pixmap, String)> {
         let height = self.step + 2 * BLEED;
         let mut pix = Pixmap::new(WIDTH, height).context("line size")?;
         let y = self.step as f32 / 2.;
@@ -230,16 +243,7 @@ impl Geometry {
                 }
             }
         }
-        // tiny-skia stores premultiplied colors, Rune expects straight RGBA.
-        let rgba = pix
-            .pixels()
-            .iter()
-            .flat_map(|pixel| {
-                let c = pixel.demultiply();
-                [c.red(), c.green(), c.blue(), c.alpha()]
-            })
-            .collect();
-        Ok((Pixels::from_rgba(WIDTH, height, rgba), label))
+        Ok((pix, label))
     }
 }
 

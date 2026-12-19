@@ -11,7 +11,7 @@ mod swipe;
 use swipe::Swipe;
 mod updates;
 use anyhow::{Context, Result};
-use book::{Chapter, Location, Page, Section, Surah, Verse};
+use book::{Chapter, Location, Page, Section, Surah, Verse, glyphs::Glyphs};
 pub use layout::view;
 use layout::*;
 use picker::{Tab, picker};
@@ -29,6 +29,8 @@ enum Screen {
 
 pub struct Reader {
     host: Box<dyn Host>,
+    /// The shared part of the glyph archive, read once.
+    glyphs: Glyphs,
     pub(crate) language: Option<Language>,
     chapters: Vec<Chapter>,
     sections: Vec<Section>,
@@ -58,7 +60,8 @@ impl Reader {
         language: Option<Language>,
     ) -> Result<Self> {
         let chapters = serde_json::from_slice(&host.read("chapters.json")?)?;
-        let page = Sheet::load(host.as_ref(), page, Some(verse), Display::Read)?;
+        let glyphs = Glyphs::open(&host.read("glyphs/shared.bin")?)?;
+        let page = Sheet::load(host.as_ref(), &glyphs, page, Some(verse), Display::Read)?;
         Ok(Self {
             chapters,
             language,
@@ -68,6 +71,7 @@ impl Reader {
             tab: Tab::Surahs,
             sections: serde_json::from_slice(&host.read("sections.json")?)?,
             host,
+            glyphs,
             query: TextEdit::new(""),
             take: Take::Ready,
             progress: Progress::default(),

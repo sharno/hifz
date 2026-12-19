@@ -9,7 +9,8 @@ King Fahd Glorious Quran Printing Complex, Harf Information Technology.
 Surah titles by Ahmed Alaa Elgharib (Elgharib Surah Name V4).
 Layout from Quran Foundation via zonetecde/mushaf-layout
 https://github.com/zonetecde/mushaf-layout/tree/d826d1b6640483ae02707a050774e6b0665ffce2
-Hifz decodes the original WOFF2 page fonts with Rune at display time.
+Hifz draws the page fonts' outlines from a Mushaf Glyphs archive (MIT),
+https://github.com/sharno/mushaf-glyphs, refitted within 1 display pixel.
 Chapter names from https://api.quran.com/api/v4/chapters
 Third-party fonts and Quran data remain subject to their owners' terms.
 

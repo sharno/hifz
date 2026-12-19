@@ -5,6 +5,7 @@ import { installer, offer, route, type Installer, type Offer } from "./install";
 import { offline } from "./cache";
 import { language, local } from "./language";
 import { titles } from "./titles";
+import { Glyphs } from "./glyphs";
 
 type Report = (message: string, fraction?: number, detail?: string) => void;
 
@@ -12,9 +13,10 @@ type Report = (message: string, fraction?: number, detail?: string) => void;
 
 type Location = Readonly<{ surah: number; ayah: number; word: number }>;
 type Ink = Readonly<{ left: number; right: number; top: number; bottom: number }>;
-type Run = Readonly<{ draw: string; advance: number; at?: Location; text?: string }>;
+/** `path` is in font units, y up; `advance` is per 1px of font size. */
+type Run = Readonly<{ path: string; advance: number; at?: Location; text?: string }>;
 type Line = Readonly<{ heading: number; title: string; ink: Ink }> | Readonly<{ basmala: string; ink: Ink }> | Readonly<{ runs: readonly Run[] }>;
-type MeasuredPage = Readonly<{ number: number; font: string; lines: readonly Line[] }>;
+type MeasuredPage = Readonly<{ number: number; em: number; lines: readonly Line[] }>;
 type Files = Readonly<{ state: "loading"; fraction: number }> | Readonly<{ state: "ready" }> | Readonly<{ state: "idle" }>;
 
 type Outgoing<T> = Readonly<{ subscribe(callback: (value: T) => void): void }>;
@@ -108,7 +110,8 @@ async function fetchBook(path: string) {
   const url = `book/${path}`;
   // The first bookmark can arrive before the new worker controls this tab.
   // Once it does, let it cache that page just like any later navigation.
-  if (worker && !worker.controller && path.startsWith("pages/") && !path.startsWith("pages/1.")) {
+  const firstPage = path.startsWith("pages/1.") || path === "glyphs/1.bin" || path === "glyphs/shared.bin";
+  if (worker && !worker.controller && (path.startsWith("pages/") || path.startsWith("glyphs/")) && !firstPage) {
     worker.addEventListener("controllerchange", () => {
       void fetch(url).catch(() => console.warn("Page could not be saved offline", path));
     }, {once: true});
@@ -125,15 +128,32 @@ const sharedFonts = () => bookFonts ??= Promise.all([
   fetchBook("basmala.ttf").then(r => r.arrayBuffer()).then(data => addFont("hifz-basmala", data)),
 ]).catch((error: unknown) => { bookFonts = undefined; throw error; });
 
+// Every page's outlines refer to the archive's shared shapes, read once.
+let sharedGlyphs: Promise<Glyphs> | undefined;
+const glyphs = () => sharedGlyphs ??= fetchBook("glyphs/shared.bin")
+  .then(r => r.arrayBuffer())
+  .then(data => Glyphs.open(new Uint8Array(data)))
+  .catch((error: unknown) => { sharedGlyphs = undefined; throw error; });
+
 async function loadPage(number: number): Promise<MeasuredPage> {
-  const [lines, font] = await Promise.all([
+  const [lines, data, shared] = await Promise.all([
     fetchBook(`pages/${number}.json`).then(r => r.json()).then(parseLines),
-    fetchBook(`pages/${number}.woff2`).then(r => r.arrayBuffer()),
+    fetchBook(`glyphs/${number}.bin`).then(r => r.arrayBuffer()),
+    glyphs(),
     sharedFonts(),
   ]);
-  const family = `hifz-page-${number}`;
-  await addFont(family, font);
-  return {number, font: family, lines: lines.map((line): Line => {
+  const traced = shared.page(number, new Uint8Array(data));
+  const rows = traced.rows[Symbol.iterator]();
+  const runs = (tokens: readonly RawToken[]): Run[] => {
+    const row = rows.next();
+    if (row.done || row.value.length !== tokens.length) throw new Error(`Glyphs do not match page ${number}`);
+    return tokens.map((token, i): Run => {
+      const {path, advance} = row.value[i]!;
+      const run = {path, advance: advance / traced.em};
+      return "Marker" in token ? run : {...run, at: token.Word.at, text: token.Word.text};
+    });
+  };
+  return {number, em: traced.em, lines: lines.map((line): Line => {
     if ("Heading" in line) {
       const title = titles[line.Heading - 1];
       if (!title) throw new Error(`Unknown surah ${line.Heading}`);
@@ -143,14 +163,7 @@ async function loadPage(number: number): Promise<MeasuredPage> {
       const draw = drawOrder(line.Basmala);
       return {basmala: draw, ink: measure("hifz-basmala", draw).ink};
     }
-    return {runs: line.Text.map(token => {
-      if ("Marker" in token) {
-        const draw = drawOrder(token.Marker);
-        return {draw, advance: measure(family, draw).advance};
-      }
-      const draw = drawOrder(token.Word.glyphs);
-      return {draw, advance: measure(family, draw).advance, at: token.Word.at, text: token.Word.text};
-    })};
+    return {runs: runs(line.Text)};
   })};
 }
 
