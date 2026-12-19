@@ -29,8 +29,10 @@ enum Note {
     None,
     /// Something was said before this word.
     Extra,
-    /// Corrected by the reciter, shown in review.
+    /// Corrected by the reciter after a mistake.
     Corrected,
+    /// Where Tilawa is following the reciter, also on a word already shown.
+    Here,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,7 +73,9 @@ impl Look {
                 (Display::Recall, None) => Style::OutsideHidden,
             },
         };
-        let note = if progress.corrected(at) {
+        let note = if progress.following() == Some(at) {
+            Note::Here
+        } else if progress.corrected(at) {
             Note::Corrected
         } else if slip == Some(Slip::Extra) {
             Note::Extra
@@ -164,7 +168,10 @@ impl Geometry {
                         // Right-to-left: the gap before a word is on its right.
                         Note::Extra => caret(&mut pix, right, y * 1.82, y * 0.13, RED),
                         Note::Corrected => {
-                            dot(&mut pix, (left + right) / 2., y * 1.86, y * 0.07, 0xd39a3a)
+                            dot(&mut pix, (left + right) / 2., y * 1.86, y * 0.07, PINE)
+                        }
+                        Note::Here => {
+                            pill(&mut pix, left + pad, right - pad, y * 1.88, y * 0.05, PINE)
                         }
                     }
                     let ink = match style {

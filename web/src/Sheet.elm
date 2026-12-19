@@ -8,6 +8,7 @@ module Sheet exposing
     , Sheet
     , Target(..)
     , build
+    , lastWord
     , lineSurah
     , pageDataDecoder
     , select
@@ -148,6 +149,24 @@ build : PageData -> Maybe { surah : Int, ayah : Int } -> Maybe Sheet
 build data preferred =
     Practice.newSelection (words data) preferred
         |> Maybe.map (\selection -> { data = data, selection = selection })
+
+
+{-| The page's last word, when the selection runs to it.
+-}
+lastWord : Sheet -> Maybe Location
+lastWord sheet =
+    words sheet.data
+        |> List.reverse
+        |> List.head
+        |> Maybe.map Tuple.second
+        |> Maybe.andThen
+            (\at ->
+                if Practice.inSelection sheet.selection at then
+                    Just at
+
+                else
+                    Nothing
+            )
 
 
 select : Location -> Sheet -> Sheet
@@ -317,8 +336,10 @@ type Note
     = NoNote
       -- Something was said before this word.
     | ExtraNote
-      -- Corrected by the reciter, shown in review.
+      -- Corrected by the reciter after a mistake.
     | CorrectedNote
+      -- Where Tilawa is following the reciter, also on a word already shown.
+    | HereNote
 
 
 look : Selection -> Progress -> Display -> Piece -> ( Style, Note )
@@ -365,7 +386,10 @@ look sel progress display piece =
                         plainStyle sel progress display hinted at
 
                 note =
-                    if Practice.corrected progress at then
+                    if Practice.following progress == Just at then
+                        HereNote
+
+                    else if Practice.corrected progress at then
                         CorrectedNote
 
                     else if slip == Just Extra then
@@ -687,7 +711,10 @@ viewRun sheet progress display g line top ( run, left, right ) =
                     [ caret right (top + half * 1.82) (half * 0.13) ]
 
                 CorrectedNote ->
-                    [ circle ((left + right) / 2) (top + half * 1.86) (half * 0.07) "#d39a3a" ]
+                    [ circle ((left + right) / 2) (top + half * 1.86) (half * 0.07) pine ]
+
+                HereNote ->
+                    [ pill (left + pad) (right - pad) (top + half * 1.88) (half * 0.05) pine [] ]
     in
     hit :: noteMark ++ slot
 

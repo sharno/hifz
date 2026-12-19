@@ -457,9 +457,26 @@ fn a_suspected_wrong_word_waits_for_the_verdict() {
         now,
     );
     assert_eq!(shown(&p, &sel), BTreeSet::from([at(1), at(2)]));
-    assert!(!p.corrected(at(2)));
+    // The correction shows at once, and stays for the review.
+    assert!(p.corrected(at(2)));
     p.receive(listening, &sel, Event::Finished, now);
     assert!(p.corrected(at(2)));
+}
+#[test]
+fn the_followed_word_is_marked_while_live_even_when_already_shown() {
+    let sel = selection();
+    let now = Instant::now();
+    let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
+    let mut p = Progress::default();
+    assert_eq!(p.following(), None);
+    p.receive(listening, &sel, locked(at(1), at(4)), now);
+    assert_eq!(p.following(), Some(at(4)));
+    // Repeating from word 2: it shows already, and the mark moves back to it.
+    p.receive(listening, &sel, locked(at(2), at(2)), now);
+    assert_eq!(p.following(), Some(at(2)));
+    assert!(shown(&p, &sel).contains(&at(2)));
+    p.receive(listening, &sel, Event::Finished, now);
+    assert_eq!(p.following(), None);
 }
 #[test]
 fn words_after_a_skip_wait_until_the_reciter_stops_and_drop_when_they_go_back() {

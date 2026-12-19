@@ -27,6 +27,8 @@ pub enum Take {
 pub enum AfterStop {
     Review,
     Turn(Page),
+    /// Turned while listening: open the page and keep listening there.
+    Continue(Page),
     Restart(Location),
 }
 

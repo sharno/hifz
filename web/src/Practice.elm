@@ -12,6 +12,7 @@ module Practice exposing
     , corrected
     , details
     , emptyProgress
+    , following
     , given
     , inSelection
     , inspect
@@ -148,6 +149,8 @@ type Take
 type AfterStop
     = ToReview
     | Turn Int
+      -- Turned while listening: open the page and keep listening there.
+    | Continue Int
     | Restart Location
 
 
@@ -402,11 +405,24 @@ missing p at =
             (Dict.values p.marks)
 
 
-{-| A self-correction, marked only once the take ends.
+{-| A word the reciter said right after a mistake on it.
 -}
 corrected : Progress -> Location -> Bool
 corrected p at =
-    p.phase == Settled && Set.member (key at) p.corrected
+    Set.member (key at) p.corrected
+
+
+{-| The word Tilawa follows the reciter on, while the take is live. On a
+repeat it marks a word that already shows.
+-}
+following : Progress -> Maybe Location
+following p =
+    case p.phase of
+        Live ->
+            Maybe.map sayingAt p.saying
+
+        Settled ->
+            Nothing
 
 
 shownCount : Selection -> Progress -> Int

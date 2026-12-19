@@ -135,7 +135,12 @@ impl Reader {
     }
     fn turn(&mut self, page: Page) {
         if (1..=604).contains(&page.0) {
-            self.finish(AfterStop::Turn(page));
+            self.finish(match self.take {
+                Take::Preparing | Take::Loading | Take::Listening(..) | Take::Finishing(_) => {
+                    AfterStop::Continue(page)
+                }
+                Take::Ready | Take::Denied | Take::Failed | Take::Review => AfterStop::Turn(page),
+            });
         }
     }
     fn finish(&mut self, action: AfterStop) {
@@ -159,6 +164,12 @@ impl Reader {
             // Ending a take settles the last word and reveals the review marks.
             AfterStop::Review => self.redraw(),
             AfterStop::Turn(page) => self.open(page, None),
+            AfterStop::Continue(page) => {
+                self.open(page, None);
+                if self.take == Take::Ready && self.page.number == page {
+                    self.recite();
+                }
+            }
             AfterStop::Restart(at) => {
                 self.page.select(at);
                 self.take = Take::Ready;
@@ -191,27 +202,30 @@ impl Reader {
             }
         }
     }
-    pub fn deliver(&mut self, event: Event) {
-        // Meter readings arrive throughout a take, including during silence.
-        // Only recognition events and the end of a take change the painted words.
-        let previous = matches!(
-            event,
-            Event::Position { .. } | Event::Checker(_) | Event::Finished
-        )
-        .then(|| self.progress.clone());
+    pub fn deliver(&mut self, event: Event, now: rune_time::Instant) {
+        // Any event can change the painted words: a meter reading ripens the
+        // word Tilawa stays on, without a recognition event to follow it.
+        let before = self.progress.clone();
         let take = self.take;
-        self.take = self.progress.receive(
-            self.take,
-            &self.page.selection,
-            event,
-            rune_time::Instant::now(),
-        );
+        self.take = self
+            .progress
+            .receive(self.take, &self.page.selection, event, now);
         if let Take::Finishing(action) = take
             && !self.take.active()
         {
             self.after_stop(action);
-        } else if previous.is_some_and(|before| self.progress != before) {
+        } else if self.progress != before {
             self.redraw();
+            // A page recited without a mistake turns once its last word shows.
+            if matches!(self.take, Take::Listening(..))
+                && self.progress.marks.is_empty()
+                && self
+                    .page
+                    .last_word()
+                    .is_some_and(|at| self.progress.shown(&self.page.selection, at))
+            {
+                self.turn(Page(self.page.number.0 + 1));
+            }
         }
     }
 }

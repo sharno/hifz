@@ -103,9 +103,17 @@ impl Progress {
                     && self.recited.range(*loc..=at).next().is_none()
             })
     }
-    /// A self-correction, marked only once the take ends.
+    /// A word the reciter said right after a mistake on it.
     pub fn corrected(&self, at: Location) -> bool {
-        self.phase == Phase::Review && self.corrected.contains(&at)
+        self.corrected.contains(&at)
+    }
+    /// The word Tilawa follows the reciter on, while the take is live. On a
+    /// repeat it marks a word that already shows.
+    pub fn following(&self) -> Option<Location> {
+        match self.phase {
+            Phase::Live => self.saying.map(Saying::at),
+            Phase::Review => None,
+        }
     }
     pub fn shown_count(&self, sel: &Selection) -> usize {
         sel.words

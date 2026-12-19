@@ -170,7 +170,7 @@ extern "system" fn Java_com_sharno_hifz_MainActivity_deliver(
     if let Ok(event) = decode(&mut env) {
         BINDING.with_borrow(|binding| {
             if let Binding::Running(app) = binding {
-                app.update(move |s, _| s.deliver(event));
+                app.update(move |s, _| s.deliver(event, rune_time::Instant::now()));
             }
         });
     }

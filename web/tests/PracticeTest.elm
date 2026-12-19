@@ -427,8 +427,26 @@ suite =
                     -- Opening a wrong word reveals it.
                     , \_ -> Expect.equal [ at 2 ] (hinted (Practice.inspect (at 2) confirmed))
                     , \_ -> Expect.equal [ at 1, at 2 ] (shown selection resolved)
-                    , \_ -> Expect.equal False (Practice.corrected resolved (at 2))
+                    , \_ -> Expect.equal True (Practice.corrected resolved (at 2))
                     , \_ -> Expect.equal True (Practice.corrected (run selection [ Tilawa.Finished ] resolved) (at 2))
+                    ]
+                    ()
+        , test "the followed word is marked while live even when already shown" <|
+            \_ ->
+                let
+                    ahead =
+                        run selection [ locked (at 1) (at 4) ] Practice.emptyProgress
+
+                    -- Repeating from word 2: it shows already, and the mark moves back to it.
+                    repeated =
+                        run selection [ locked (at 2) (at 2) ] ahead
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Nothing (Practice.following Practice.emptyProgress)
+                    , \_ -> Expect.equal (Just (at 4)) (Practice.following ahead)
+                    , \_ -> Expect.equal (Just (at 2)) (Practice.following repeated)
+                    , \_ -> Expect.equal True (List.member (at 2) (shown selection repeated))
+                    , \_ -> Expect.equal Nothing (Practice.following (run selection [ Tilawa.Finished ] repeated))
                     ]
                     ()
         , test "words after a skip wait until the reciter stops and drop when they go back" <|

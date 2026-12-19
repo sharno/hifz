@@ -231,6 +231,11 @@ impl Sheet {
             self.selection = selection;
         }
     }
+    /// The page's last word, when the selection runs to it.
+    pub fn last_word(&self) -> Option<Location> {
+        let last = words(self.rows.iter().map(|row| &row.content)).last()?.1;
+        self.selection.index(last).map(|_| last)
+    }
     pub fn step(&self) -> f32 {
         self.geometry.step as f32
     }

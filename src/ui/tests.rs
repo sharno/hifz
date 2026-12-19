@@ -27,19 +27,19 @@ impl crate::Microphone for TestHost {
 }
 
 #[test]
-fn page_turn_waits_for_recording_and_discards_its_tail() -> Result<()> {
+fn page_turn_waits_for_recording_then_keeps_listening_on_the_next_page() -> Result<()> {
     let state = Reader::new(Box::new(TestHost), Page(1), Verse::first(Surah(1)))?;
     let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
     rt.frame(0.);
     tap(&mut rt, "resume", 0.05)?;
     tap(&mut rt, "recite", 0.05)?;
-    rt.state.deliver(Event::Listening);
+    rt.state.hear(Event::Listening);
     swipe(&mut rt, -90., 1., TouchPhase::Ended)?;
     assert!(matches!(rt.state.take, Take::Listening(..)));
     swipe(&mut rt, 90., 1., TouchPhase::Ended)?;
-    assert_eq!(rt.state.take, Take::Finishing(AfterStop::Turn(Page(2))));
+    assert_eq!(rt.state.take, Take::Finishing(AfterStop::Continue(Page(2))));
     assert_eq!(rt.state.page.number, Page(1));
-    rt.state.deliver(Event::Checker(Verdict {
+    rt.state.hear(Event::Checker(Verdict {
         id: "tail".into(),
         state: Check::Confirmed,
         reason: Mistake::OmittedWord,
@@ -53,10 +53,77 @@ fn page_turn_waits_for_recording_and_discards_its_tail() -> Result<()> {
         due: false,
     }));
     assert_eq!(rt.state.progress.marks.len(), 1);
-    rt.state.deliver(Event::Finished);
+    rt.state.hear(Event::Finished);
+    // The next page keeps listening, with a fresh take.
     assert_eq!(rt.state.page.number, Page(2));
-    assert_eq!(rt.state.take, Take::Ready);
+    assert_eq!(rt.state.take, Take::Preparing);
     assert_eq!(rt.state.progress, Progress::default());
+    Ok(())
+}
+
+impl Reader {
+    fn hear(&mut self, event: Event) {
+        self.deliver(event, rune_time::Instant::now());
+    }
+}
+
+#[test]
+fn a_page_recited_cleanly_turns_once_its_last_word_ripens_and_keeps_listening() -> Result<()> {
+    let state = Reader::new(Box::new(TestHost), Page(1), Verse::first(Surah(1)))?;
+    let mut rt = Runtime::new(state, view, (390., 844.), Env::new(false, 2.));
+    rt.frame(0.);
+    tap(&mut rt, "resume", 0.05)?;
+    tap(&mut rt, "recite", 0.05)?;
+    let start = rune_time::Instant::now();
+    rt.state.deliver(Event::Listening, start);
+    let first = book::Location {
+        surah: Surah(1),
+        ayah: 1,
+        word: 1,
+    };
+    let last = rt
+        .state
+        .page
+        .last_word()
+        .context("page 1 ends in the selection")?;
+    rt.state.deliver(
+        Event::Position {
+            audio_ms: 0,
+            state: Lock::Locked,
+            observed: vec![Candidate {
+                word: last,
+                span: Span {
+                    start: first,
+                    end: last,
+                },
+            }],
+            withdrawn: vec![],
+        },
+        start,
+    );
+    // Tilawa is on the last word, but it has not shown yet.
+    assert!(matches!(rt.state.take, Take::Listening(..)));
+    let labels = |r: &Reader| {
+        r.page
+            .rows
+            .iter()
+            .map(|row| row.label.clone())
+            .collect::<Vec<_>>()
+    };
+    let painted = labels(&rt.state);
+    // A meter reading past the dwell ripens it: the page repaints and turns.
+    rt.state.deliver(
+        Event::Level { rms: 0.1 },
+        start + rune_time::Duration::from_millis(500),
+    );
+    assert_ne!(labels(&rt.state), painted);
+    assert_eq!(rt.state.take, Take::Finishing(AfterStop::Continue(Page(2))));
+    rt.state.deliver(
+        Event::Finished,
+        start + rune_time::Duration::from_millis(600),
+    );
+    assert_eq!(rt.state.page.number, Page(2));
+    assert_eq!(rt.state.take, Take::Preparing);
     Ok(())
 }
 
@@ -89,9 +156,9 @@ fn inspect_a_madd_while_listening_and_again_in_review() -> Result<()> {
             "madd":{"direction":"short","held":2.7,"expected":{"min":4,"max":5}}}"#,
         )?;
         rt.update(|s, _| {
-            s.deliver(Event::Listening);
-            s.deliver(Event::Level { rms: 0.1 });
-            s.deliver(mark);
+            s.hear(Event::Listening);
+            s.hear(Event::Level { rms: 0.1 });
+            s.hear(mark);
         });
         rt.frame(0.);
         assert!(rt.find("meter").is_some());
@@ -104,7 +171,7 @@ fn inspect_a_madd_while_listening_and_again_in_review() -> Result<()> {
         assert!(matches!(rt.state.take, Take::Listening(..)));
         tap(&mut rt, "close-correction", 0.01)?;
         tap(&mut rt, "recite", 0.01)?;
-        rt.update(|s, _| s.deliver(Event::Finished));
+        rt.update(|s, _| s.hear(Event::Finished));
         rt.frame(0.);
         assert!(rt.find("meter").is_none());
         tap(&mut rt, "inspect", 0.01)?;
@@ -121,7 +188,7 @@ fn holding_a_hidden_word_selects_it_without_turning_the_page() -> Result<()> {
     rt.frame(0.);
     tap(&mut rt, "resume", 0.05)?;
     tap(&mut rt, "recite", 0.05)?;
-    rt.state.deliver(Event::Listening);
+    rt.state.hear(Event::Listening);
     tap(&mut rt, "word", 0.05)?;
     let (x, y) = rt.find("line-1").context("opening line")?;
     rt.touch(1, TouchPhase::Started, x, y, 0.);
@@ -133,7 +200,7 @@ fn holding_a_hidden_word_selects_it_without_turning_the_page() -> Result<()> {
         rt.state.take,
         Take::Finishing(AfterStop::Restart(_))
     ));
-    rt.state.deliver(Event::Finished);
+    rt.state.hear(Event::Finished);
     rt.frame(0.);
     assert_eq!(rt.state.take, Take::Ready);
     assert_eq!(rt.state.progress, Progress::default());
@@ -486,8 +553,8 @@ fn stopping_repaints_the_last_word_and_the_review() -> Result<()> {
         ayah: 1,
         word,
     };
-    rt.state.deliver(Event::Listening);
-    rt.state.deliver(Event::Position {
+    rt.state.hear(Event::Listening);
+    rt.state.hear(Event::Position {
         audio_ms: 0,
         state: Lock::Locked,
         observed: vec![Candidate {
@@ -502,7 +569,7 @@ fn stopping_repaints_the_last_word_and_the_review() -> Result<()> {
     let saying = at(4);
     assert!(!rt.state.progress.shown(&rt.state.page.selection, saying));
     tap(&mut rt, "recite", 0.05)?;
-    rt.state.deliver(Event::Finished);
+    rt.state.hear(Event::Finished);
     assert_eq!(rt.state.take, Take::Review);
     assert!(rt.state.progress.shown(&rt.state.page.selection, saying));
     assert!(rt.state.page.painted(&rt.state.progress, rt.state.display));

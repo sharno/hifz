@@ -80,7 +80,14 @@ port installOffer : (String -> msg) -> Sub msg
 type Screen
     = Reader
     | Picker
-    | LoadingPage Int (Maybe Verse)
+    | LoadingPage Int (Maybe Verse) Opened
+
+
+{-| What happens once a page opens: a turn mid-take keeps listening there.
+-}
+type Opened
+    = JustOpen
+    | KeepListening
 
 
 type alias Verse =
@@ -308,9 +315,9 @@ step msg app =
                             { app | pages = Dict.insert data.number data app.pages }
                     in
                     case stored.screen of
-                        LoadingPage n verse ->
+                        LoadingPage n verse then_ ->
                             if n == data.number then
-                                open n verse stored
+                                opening then_ n verse stored
 
                             else
                                 ( stored, Cmd.none )
@@ -326,7 +333,7 @@ step msg app =
 
         PageFailed n ->
             case app.screen of
-                LoadingPage waiting _ ->
+                LoadingPage waiting _ _ ->
                     if waiting == n then
                         ( { app | screen = Picker, swipe = Idle }, Cmd.none )
 
@@ -409,7 +416,7 @@ step msg app =
 
         TurnTo page ->
             if page >= 1 && page <= 604 then
-                finish (Practice.Turn page) app
+                finish (turnAction page app.take) app
 
             else
                 ( app, Cmd.none )
@@ -565,14 +572,19 @@ isFinishing take =
 
 
 open : Int -> Maybe Verse -> App -> ( App, Cmd Msg )
-open page verse app =
+open =
+    opening JustOpen
+
+
+opening : Opened -> Int -> Maybe Verse -> App -> ( App, Cmd Msg )
+opening then_ page verse app =
     if Practice.active app.take || page < 1 || page > 604 then
         ( app, Cmd.none )
 
     else
         case Dict.get page app.pages of
             Nothing ->
-                ( { app | screen = LoadingPage page verse, swipe = Idle }, wantPage page )
+                ( { app | screen = LoadingPage page verse then_, swipe = Idle }, wantPage page )
 
             Just data ->
                 let
@@ -608,13 +620,22 @@ open page verse app =
                 in
                 case replaced of
                     Just next ->
-                        save
-                            { next
-                                | screen = Reader
-                                , query = ""
-                                , progress = Practice.emptyProgress
-                                , take = Ready
-                            }
+                        let
+                            ( saved, kept ) =
+                                save
+                                    { next
+                                        | screen = Reader
+                                        , query = ""
+                                        , progress = Practice.emptyProgress
+                                        , take = Ready
+                                    }
+                        in
+                        case then_ of
+                            JustOpen ->
+                                ( saved, kept )
+
+                            KeepListening ->
+                                start saved |> Tuple.mapSecond (\listen -> Cmd.batch [ kept, listen ])
 
                     Nothing ->
                         ( { app | take = Failed }, Cmd.none )
@@ -668,6 +689,36 @@ finish action app =
             afterStop action app
 
 
+{-| Turning mid-take keeps listening on the next page; otherwise it only turns.
+-}
+turnAction : Int -> Take -> AfterStop
+turnAction page take =
+    case take of
+        Preparing ->
+            Continue page
+
+        LoadingModels ->
+            Continue page
+
+        Listening _ _ _ ->
+            Continue page
+
+        Finishing _ ->
+            Continue page
+
+        Ready ->
+            Practice.Turn page
+
+        Denied ->
+            Practice.Turn page
+
+        Failed ->
+            Practice.Turn page
+
+        Review ->
+            Practice.Turn page
+
+
 afterStop : AfterStop -> App -> ( App, Cmd Msg )
 afterStop action app =
     case action of
@@ -676,6 +727,9 @@ afterStop action app =
 
         Practice.Turn page ->
             open page Nothing app
+
+        Continue page ->
+            opening KeepListening page Nothing app
 
         Restart at ->
             save
@@ -753,7 +807,7 @@ deliver now event app =
             ( next, Cmd.none )
 
         Listening _ _ _ ->
-            ( next, Cmd.none )
+            autoTurn next
 
         Review ->
             ( next, Cmd.none )
@@ -763,6 +817,49 @@ deliver now event app =
 
         Failed ->
             ( next, Cmd.none )
+
+
+{-| A page recited without a mistake turns once its last word shows.
+-}
+autoTurn : App -> ( App, Cmd Msg )
+autoTurn app =
+    let
+        clean =
+            Practice.marked app.progress == []
+
+        finished =
+            Sheet.lastWord app.sheet
+                |> Maybe.map (Practice.shown app.sheet.selection app.progress)
+                |> Maybe.withDefault False
+    in
+    case app.take of
+        Listening _ _ _ ->
+            if clean && finished then
+                step (TurnTo (app.sheet.data.number + 1)) app
+
+            else
+                ( app, Cmd.none )
+
+        Preparing ->
+            ( app, Cmd.none )
+
+        LoadingModels ->
+            ( app, Cmd.none )
+
+        Finishing _ ->
+            ( app, Cmd.none )
+
+        Ready ->
+            ( app, Cmd.none )
+
+        Review ->
+            ( app, Cmd.none )
+
+        Denied ->
+            ( app, Cmd.none )
+
+        Failed ->
+            ( app, Cmd.none )
 
 
 recitationDecoder : Decoder ( Float, Tilawa.Event )
@@ -890,7 +987,7 @@ release cancelled gesture app =
     else
         case ( target, app.swipe ) of
             ( Just page, _ ) ->
-                finish (Practice.Turn page) app
+                finish (turnAction page app.take) app
 
             ( Nothing, Dragging _ _ next ) ->
                 ( { app | swipe = Returning next }, Cmd.none )
@@ -1066,7 +1163,7 @@ shortcut press app =
         ( Picker, _ ) ->
             ( app, Cmd.none )
 
-        ( LoadingPage _ _, _ ) ->
+        ( LoadingPage _ _ _, _ ) ->
             ( app, Cmd.none )
 
 
@@ -1457,7 +1554,7 @@ view model =
                     Picker ->
                         picker app
 
-                    LoadingPage page _ ->
+                    LoadingPage page _ _ ->
                         div [ A.class "loading-page" ]
                             [ text (pick app.language "Loading page " "جارٍ تحميل الصفحة " ++ String.fromInt page ++ "…") ]
                 ]
