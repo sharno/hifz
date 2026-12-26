@@ -15,6 +15,7 @@ module Practice exposing
     , following
     , inSelection
     , inspect
+    , liveMark
     , mark
     , marked
     , missing
@@ -318,6 +319,9 @@ type alias Progress =
     , corrected : Set Key
     , hints : Set Key
     , marks : Dict ( Int, String ) ( Location, Correction )
+
+    -- The key of the newest mark. It names nothing once that mark is withdrawn.
+    , newest : Maybe ( Int, String )
     , expanded : Maybe Location
     , phase : Phase
     }
@@ -333,6 +337,7 @@ emptyProgress =
     , corrected = Set.empty
     , hints = Set.empty
     , marks = Dict.empty
+    , newest = Nothing
     , expanded = Nothing
     , phase = Live
     }
@@ -510,6 +515,36 @@ mistaken p at =
 marked : Progress -> List ( Location, Correction )
 marked p =
     Dict.values p.marks |> List.sortBy (Tuple.first >> key)
+
+
+{-| The mark to report while the take is live: an open skipped passage,
+which the reciter must go back to, else the newest mark while the reciter is
+still near it. An older mark stays on the page, not here.
+-}
+liveMark : Progress -> Maybe ( Location, Correction )
+liveMark p =
+    let
+        skipped =
+            Dict.values p.marks |> List.filter (\( _, c ) -> c == Flagged SkippedPassage) |> List.head
+
+        newest =
+            p.newest
+                |> Maybe.andThen (\k -> Dict.get k p.marks)
+                |> Maybe.andThen
+                    (\( at, c ) ->
+                        if near p at then
+                            Just ( at, c )
+
+                        else
+                            Nothing
+                    )
+    in
+    case skipped of
+        Just found ->
+            Just found
+
+        Nothing ->
+            newest
 
 
 details : Progress -> Maybe ( Location, Correction )
@@ -752,12 +787,23 @@ check sel verdict p =
                 Uncertain ->
                     False
 
+        markKey =
+            ( p.take, verdict.id )
+
         marks =
             if visible && ours then
-                Dict.insert ( p.take, verdict.id ) ( verdict.location, c ) p.marks
+                Dict.insert markKey ( verdict.location, c ) p.marks
 
             else
-                Dict.remove ( p.take, verdict.id ) p.marks
+                Dict.remove markKey p.marks
+
+        -- An update to a shown mark keeps its age.
+        newest =
+            if visible && ours && not (Dict.member markKey p.marks) then
+                Just markKey
+
+            else
+                p.newest
 
         next =
             { p
@@ -774,6 +820,7 @@ check sel verdict p =
                     else
                         p.corrected
                 , marks = marks
+                , newest = newest
             }
     in
     { next

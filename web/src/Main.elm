@@ -1300,7 +1300,11 @@ following take =
 
 visibleCorrection : App -> Maybe ( Location, Correction )
 visibleCorrection app =
-    if following app.take || app.take == Review then
+    if following app.take then
+        Practice.liveMark app.progress
+
+    else if app.take == Review then
+        -- The review reads from the top, like the retry.
         List.head (Practice.marked app.progress)
 
     else

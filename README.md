@@ -32,7 +32,7 @@ Mistakes keep the page in order:
 
 **Settings → Check recitation for** picks what Hifz marks besides wrong, missed and added words: **Words** only, **+ Letters** (vowels, letters that sound alike, shadda; the default) or **+ Tajweed** (also madd, ghunna, qalqalah and tafkheem).
 
-Tap a marked word or its correction message during recitation or review. A short madd can show the estimated duration and the target range in counts. A missing shadda has its own prompt. Hifz uses recognition confidence to filter corrections, and removes a flag when the model withdraws it. These are practice suggestions and can be wrong.
+During recitation, the correction message shows your newest mistake while you are within an ayah of it. A skipped ayah stays there until you go back to it. In review, it shows the first mistake. Tap a marked word or its correction message during recitation or review. A short madd can show the estimated duration and the target range in counts. A missing shadda has its own prompt. Hifz uses recognition confidence to filter corrections, and removes a flag when the model withdraws it. These are practice suggestions and can be wrong.
 
 Recognition is fallible. A word without a warning can still be incorrect. Hifz saves your bookmark, never your audio. The microphone stops when the app goes into the background.
 

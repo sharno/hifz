@@ -11,7 +11,7 @@ import Json.Decode as D exposing (Decoder)
 import Practice exposing (Meter(..), Place(..), Progress, Selection, Take(..), Tracking(..))
 import Replays
 import Test exposing (Test, describe, test)
-import Tilawa exposing (Event)
+import Tilawa exposing (Correction, Event)
 
 
 type alias Recording =
@@ -28,6 +28,7 @@ type alias Checkpoint =
     , stage : String
     , shown : List String
     , marks : List String
+    , live : Maybe String
     }
 
 
@@ -40,11 +41,12 @@ recording =
         (D.field "steps" (D.list (D.map2 Tuple.pair (D.field "ms" D.float) (D.field "event" Tilawa.eventDecoder))))
         (D.field "checkpoints"
             (D.list
-                (D.map4 Checkpoint
+                (D.map5 Checkpoint
                     (D.field "after" D.int)
                     (D.field "stage" D.string)
                     (D.field "shown" (D.list D.string))
                     (D.field "marks" (D.list D.string))
+                    (D.field "live" (D.nullable D.string))
                 )
             )
         )
@@ -114,8 +116,14 @@ snapshot sel index take progress =
     { after = index
     , stage = stage take
     , shown = sel.words |> List.map Tuple.second |> List.filter (Practice.shown sel progress) |> List.map key
-    , marks = Practice.marked progress |> List.map (\( at, c ) -> key at ++ " " ++ Tuple.first (Tilawa.names c)) |> List.sort
+    , marks = Practice.marked progress |> List.map mark |> List.sort
+    , live = Practice.liveMark progress |> Maybe.map mark
     }
+
+
+mark : ( Location, Correction ) -> String
+mark ( at, c ) =
+    key at ++ " " ++ Tuple.first (Tilawa.names c)
 
 
 stage : Take -> String

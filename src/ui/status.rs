@@ -4,7 +4,11 @@ use super::*;
 impl Reader {
     pub(super) fn visible_correction(&self) -> Option<(book::Location, Correction)> {
         match self.take {
-            Take::Listening(_, Tracking::Update(Place::Following, _), _) | Take::Review => self
+            Take::Listening(_, Tracking::Update(Place::Following, _), _) => {
+                self.progress.live_mark()
+            }
+            // The review reads from the top, like the retry.
+            Take::Review => self
                 .progress
                 .marks
                 .values()

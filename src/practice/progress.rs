@@ -55,6 +55,8 @@ pub struct Progress {
     corrected: BTreeSet<Location>,
     pub hints: BTreeSet<Location>,
     pub marks: BTreeMap<(u32, String), (Location, Correction)>,
+    /// The key of the newest mark. It names nothing once that mark is withdrawn.
+    newest: Option<(u32, String)>,
     pub expanded: Option<Location>,
     phase: Phase,
 }
@@ -173,6 +175,19 @@ impl Progress {
             .values()
             .find(|(loc, _)| *loc == at)
             .map(|(_, correction)| *correction)
+    }
+    /// The mark to report while the take is live: an open skipped passage,
+    /// which the reciter must go back to, else the newest mark while the
+    /// reciter is still near it. An older mark stays on the page, not here.
+    pub fn live_mark(&self) -> Option<(Location, Correction)> {
+        let skip = Correction::Check(Mistake::SkippedPassage);
+        let skipped = self.marks.values().find(|(_, c)| *c == skip);
+        let newest = self
+            .newest
+            .as_ref()
+            .and_then(|key| self.marks.get(key))
+            .filter(|(at, _)| self.near(*at));
+        skipped.or(newest).copied()
     }
     pub fn mistaken(&self, at: Location) -> bool {
         self.mark(at).is_some()
@@ -297,6 +312,10 @@ impl Progress {
             Check::Resolved | Check::Uncertain => false,
         };
         if show && ours {
+            // An update to a shown mark keeps its age.
+            if !self.marks.contains_key(&key) {
+                self.newest = Some(key.clone());
+            }
             self.marks.insert(key, (location, correction));
         } else {
             self.marks.remove(&key);

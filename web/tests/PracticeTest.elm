@@ -372,6 +372,43 @@ suite =
                     , \_ -> Expect.equal True (Practice.mistaken again (at 2))
                     ]
                     ()
+        , test "the live mark is the newest one near the reciter" <|
+            \_ ->
+                let
+                    wrong =
+                        Flagged WrongWord
+
+                    first =
+                        run ayahs [ locked (word2 1 1) (word2 1 2), checker "a" "confirmed" False (word2 1 1) ] Practice.emptyProgress
+
+                    second =
+                        run ayahs [ locked (word2 1 1) (word2 2 2), checker "b" "confirmed" False (word2 2 1) ] first
+
+                    updated =
+                        run ayahs [ checker "a" "confirmed" True (word2 1 1) ] second
+
+                    next =
+                        run ayahs [ locked (word2 3 1) (word2 3 2) ] updated
+
+                    away =
+                        run ayahs [ locked (word2 3 1) (word2 4 1) ] next
+
+                    resolved =
+                        run ayahs [ checker "c" "confirmed" False (word2 4 1), checker "c" "resolved" False (word2 4 1) ] away
+
+                    skipped =
+                        run ayahs [ verdict "skip" Confirmed SkippedPassage (word2 3 1) False, checker "d" "confirmed" False (word2 4 2) ] resolved
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just ( word2 1 1, wrong )) (Practice.liveMark first)
+                    , \_ -> Expect.equal (Just ( word2 2 1, wrong )) (Practice.liveMark second)
+                    , \_ -> Expect.equal (Just ( word2 2 1, wrong )) (Practice.liveMark updated)
+                    , \_ -> Expect.equal (Just ( word2 2 1, wrong )) (Practice.liveMark next)
+                    , \_ -> Expect.equal ( Nothing, True ) ( Practice.liveMark away, Practice.mistaken away (word2 2 1) )
+                    , \_ -> Expect.equal Nothing (Practice.liveMark resolved)
+                    , \_ -> Expect.equal (Just ( word2 3 1, Flagged SkippedPassage )) (Practice.liveMark skipped)
+                    ]
+                    ()
         , test "a new take keeps what shows and continues with what is left" <|
             \_ ->
                 let

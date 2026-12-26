@@ -377,6 +377,46 @@ fn a_pronunciation_mark_clears_when_the_reciter_says_the_word_again() {
     assert!(p.mistaken(at(2)));
 }
 #[test]
+fn the_live_mark_is_the_newest_one_near_the_reciter() {
+    let sel = ayahs();
+    let now = Instant::now();
+    let listening = Take::Listening(now, Tracking::Waiting, Meter::Starting);
+    let wrong = |id, ayah, word| checker(id, "confirmed", false, word2(ayah, word));
+    let mut p = Progress::default();
+    let mut feed = |events: Vec<Event>| {
+        events.into_iter().for_each(|event| {
+            p.receive(listening, &sel, event, now);
+        });
+        p.live_mark()
+    };
+    let at = |ayah, word| Some((word2(ayah, word), Correction::Check(Mistake::WrongWord)));
+    assert_eq!(
+        feed(vec![locked(word2(1, 1), word2(1, 2)), wrong("a", 1, 1)]),
+        at(1, 1)
+    );
+    assert_eq!(
+        feed(vec![locked(word2(1, 1), word2(2, 2)), wrong("b", 2, 1)]),
+        at(2, 1)
+    );
+    // Tilawa updating an older mark leaves the newest one reported.
+    let update = checker("a", "confirmed", true, word2(1, 1));
+    assert_eq!(feed(vec![update]), at(2, 1));
+    // Two ayahs on, the mark leaves the status. It stays on the page.
+    assert_eq!(feed(vec![locked(word2(3, 1), word2(3, 2))]), at(2, 1));
+    assert_eq!(feed(vec![locked(word2(3, 1), word2(4, 1))]), None);
+    // A corrected newest mark leaves nothing to report.
+    let resolved = checker("c", "resolved", false, word2(4, 1));
+    assert_eq!(feed(vec![wrong("c", 4, 1), resolved]), None);
+    // A skipped passage stays reported until the reciter goes back.
+    let skip = Mistake::SkippedPassage;
+    let skipped = verdict("skip", Check::Confirmed, skip, word2(3, 1));
+    assert_eq!(
+        feed(vec![skipped, wrong("d", 4, 2)]),
+        Some((word2(3, 1), Correction::Check(skip)))
+    );
+    assert!(p.mistaken(word2(2, 1)));
+}
+#[test]
 fn a_new_take_keeps_what_shows_and_continues_with_what_is_left() {
     let sel = ayahs();
     let now = Instant::now();

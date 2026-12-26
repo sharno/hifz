@@ -5,7 +5,7 @@
 //! cargo run --release -p replay -- build/replay build/generated/clip/yasin.wav lite full
 use anyhow::{Context, Result, ensure};
 use book::{Location, Surah, Verse};
-use hifz::practice::{Event, Lock, Meter, Place, Progress, Selection, Take, Tracking};
+use hifz::practice::{Correction, Event, Lock, Meter, Place, Progress, Selection, Take, Tracking};
 mod engine;
 
 use engine::{Engine, Model, Passage};
@@ -387,6 +387,8 @@ struct Snapshot {
     stage: String,
     shown: Vec<String>,
     marks: Vec<String>,
+    /// The mark the status reports while live.
+    live: Option<String>,
 }
 
 /// Tilawa's events for one scenario and the reader states they produced.
@@ -407,6 +409,7 @@ impl Recording {
                 "stage": snapshot.stage,
                 "shown": snapshot.shown,
                 "marks": snapshot.marks,
+                "live": snapshot.live,
             }));
             self.last = Some(snapshot);
         }
@@ -437,11 +440,8 @@ fn snapshot(take: Take, progress: &Progress, selection: &Selection) -> Snapshot 
         Take::Denied => "denied".to_owned(),
         Take::Failed => "failed".to_owned(),
     };
-    let mut marks: Vec<String> = progress
-        .marks
-        .values()
-        .map(|(at, c)| format!("{} {}", key(*at), c.names().0))
-        .collect();
+    let mark = |(at, c): &(Location, Correction)| format!("{} {}", key(*at), c.names().0);
+    let mut marks: Vec<String> = progress.marks.values().map(mark).collect();
     marks.sort();
     Snapshot {
         stage,
@@ -452,6 +452,7 @@ fn snapshot(take: Take, progress: &Progress, selection: &Selection) -> Snapshot 
             .map(|(_, at)| key(*at))
             .collect(),
         marks,
+        live: progress.live_mark().as_ref().map(mark),
     }
 }
 
